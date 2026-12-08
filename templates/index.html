@@ -640,6 +640,11 @@
                                         <span class="shrink-0" x-text="`#${w.rank}`"></span>
                                         <span class="truncate" x-text="w.title"></span>
                                         <span class="shrink-0 text-slate-400 font-normal" x-text="`${w.avg_reach.toLocaleString('id-ID')} · ${w.posts}×`"></span>
+                                        <template x-if="w.held_until">
+                                            <span class="shrink-0 text-amber-300 font-normal"
+                                                  title="Sudah tayang 2× di semua Fanspage dalam 24 jam terakhir; rotasi memakai pemenang lain dulu"
+                                                  x-text="`· jeda s/d ${new Date(w.held_until).toLocaleTimeString('id-ID', {hour: '2-digit', minute: '2-digit'})}`"></span>
+                                        </template>
                                     </li>
                                 </template>
                             </ol>

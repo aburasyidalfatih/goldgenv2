@@ -2,7 +2,7 @@ import random
 import logging
 import statistics
 from datetime import datetime, timezone, timedelta
-from sqlalchemy import or_
+from sqlalchemy import func, or_
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 from database.models import ContentTopic, FacebookPage, Post, PostMetric, PageTopicWeight
@@ -60,6 +60,17 @@ TRIAL_EVERY = 4
 TRIAL_POSTS = 2
 TRIAL_MIN_RATIO = 2.0     # damped family reach on the source page / its median reach
 TRIAL_MIN_POSTS = 3       # mature posts behind that result on the source page
+
+# Network cap. The Fanspages share much of their audience: once metal detectors won
+# on every page (late November 2026), the third and fourth detector post within 24
+# hours across the pages reached about half a page's median, while the first two
+# still did 7-17x. A family already posted NETWORK_FAMILY_CAP times on all pages
+# together in the last NETWORK_WINDOW_HOURS is held: rotation, trials and
+# exploration use another subject until it frees up.
+NETWORK_FAMILY_CAP = 2
+NETWORK_WINDOW_HOURS = 24
+# Winners #4..#6 stand in when the page's whole top 3 is held.
+FOCUS_FALLBACK_SIZE = 6
 
 # How far back the nightly metric refresh reaches. Older posts keep the numbers
 # already recorded; their reach barely moves after a month anyway.
@@ -591,9 +602,9 @@ def _damped_reach(stats: tuple, prior: float) -> float:
 
 
 def focus_winners(db: Session, page_id: int, topics: list | None = None,
-                  weights: dict | None = None) -> list:
+                  weights: dict | None = None, limit: int = FOCUS_ROTATION_SIZE) -> list:
     """
-    The page's top FOCUS_ROTATION_SIZE winner families, best first.
+    The page's top `limit` (default FOCUS_ROTATION_SIZE) winner families, best first.
 
     A family is ranked by the reach of all its mature current-style posts on this
     page together (the base topic and every variant), damped toward the page's median reach
@@ -636,23 +647,69 @@ def focus_winners(db: Session, page_id: int, topics: list | None = None,
             "fresh_variants": fresh,
         }))
     ranked.sort(key=lambda pair: pair[0], reverse=True)
-    return [family for _, family in ranked[:FOCUS_ROTATION_SIZE]]
+    return [family for _, family in ranked[:limit]]
 
 
-def _rotate_focus(db: Session, page_id: int, winners: list) -> dict:
+def network_family_load(db: Session, now: datetime | None = None) -> dict:
+    """
+    Family -> times (naive UTC, oldest first) it went out on ANY Fanspage within the
+    last NETWORK_WINDOW_HOURS. Only posts that reached (or are reaching) Facebook
+    count; a draft or a failed upload was never seen by the audience.
+    """
+    now = now or datetime.now(timezone.utc).replace(tzinfo=None)
+    when = func.coalesce(Post.published_at, Post.created_at)
+    rows = (db.query(Post.topic_id, ContentTopic.base_topic_id, when)
+              .join(ContentTopic, ContentTopic.id == Post.topic_id)
+              .filter(Post.status.in_(("publishing", "published")),
+                      when >= now - timedelta(hours=NETWORK_WINDOW_HOURS))
+              .all())
+    load = {}
+    for topic_id, base_id, at in rows:
+        load.setdefault(base_id or topic_id, []).append(_as_naive_utc(at))
+    for times in load.values():
+        times.sort()
+    return load
+
+
+def held_until(load: dict, key: int) -> datetime | None:
+    """When a family held by the network cap frees up (naive UTC); None if it may go out now."""
+    times = load.get(key, [])
+    if len(times) < NETWORK_FAMILY_CAP:
+        return None
+    return times[len(times) - NETWORK_FAMILY_CAP] + timedelta(hours=NETWORK_WINDOW_HOURS)
+
+
+def _rotate_focus(db: Session, page_id: int, winners: list, held: dict | None = None) -> dict:
     """
     Next winner family in the rotation #1 -> #2 -> #3 -> #1. When the #1 family
     changes (a new winner emerged), the rotation restarts at the new #1. The
     position is stored on the page and committed with the post that uses it.
+
+    `winners` may run past the top 3 (fallbacks). A winner in `held` (family ->
+    held until) is skipped for the next one in rotation order, and the rotation
+    continues from the one used, so the held winner comes back on its next turn.
+    When the whole top 3 is held, the best free fallback stands in; when every
+    winner is held, the one that frees up first is used anyway.
     """
+    held = held or {}
+    rotation = winners[:FOCUS_ROTATION_SIZE]
     page = db.query(FacebookPage).filter(FacebookPage.id == page_id).first()
-    leader_key = winners[0]["key"]
+    leader_key = rotation[0]["key"]
     if page.focus_leader_key != leader_key:
         page.focus_leader_key = leader_key
         page.focus_cursor = 0
-    slot = (page.focus_cursor or 0) % len(winners)
+    slot = (page.focus_cursor or 0) % len(rotation)
+    order = [(slot + i) % len(rotation) for i in range(len(rotation))]
+    free = next((i for i in order if rotation[i]["key"] not in held), None)
+    if free is not None:
+        page.focus_cursor = free + 1
+        return {"slot": free, "skipped": [rotation[i] for i in order[:order.index(free)]], **rotation[free]}
     page.focus_cursor = slot + 1
-    return {"slot": slot, **winners[slot]}
+    fallback = next((w for w in winners[FOCUS_ROTATION_SIZE:] if w["key"] not in held), None)
+    if fallback is not None:
+        return {"slot": winners.index(fallback), "skipped": rotation, **fallback}
+    first_free = min(range(len(rotation)), key=lambda i: held[rotation[i]["key"]])
+    return {"slot": first_free, "skipped": [], **rotation[first_free]}
 
 
 def _current_style_usage(db: Session, page_id: int) -> tuple[dict, set]:
@@ -753,6 +810,10 @@ def pick_next_topic(db: Session, page_id: int | None = None) -> tuple[ContentTop
     When `page_id` is given everything uses that page's own weights and history,
     so two Fanspages do not converge on identical content; a trial only borrows
     another page's result as a reason to try, and then this page's reach decides.
+
+    Network cap: a family that already went out NETWORK_FAMILY_CAP times on all
+    pages together in the last NETWORK_WINDOW_HOURS is held, and trials,
+    exploration and the rotation use another subject until it frees up.
     """
     topics = topics_for_page(db, page_id)
     if not topics:
@@ -766,8 +827,11 @@ def pick_next_topic(db: Session, page_id: int | None = None) -> tuple[ContentTop
                         f"selected topic: {selected.title}")
             return selected, "test"
 
+        load = network_family_load(db)
+        held = {key: until for key in load if (until := held_until(load, key))}
+
         if _trial_due(db, page_id):
-            trials = cross_page_trials(db, page_id)
+            trials = [t for t in cross_page_trials(db, page_id) if t["key"] not in held]
             if trials:
                 trial = trials[0]
                 selected = _trial_topic(trial, _current_style_usage(db, page_id)[1])
@@ -799,7 +863,10 @@ def pick_next_topic(db: Session, page_id: int | None = None) -> tuple[ContentTop
     # Exploration: pick from topics this page used least. Ties are broken randomly
     # across ALL equally-unused topics, otherwise the lowest id would always win.
     if random.random() < EXPLORE_RATE:
-        least_used_topics = sorted(topics, key=lambda t: usage[t.id])
+        candidates = topics
+        if page_id is not None:
+            candidates = [t for t in topics if _family_key(t) not in held] or topics
+        least_used_topics = sorted(candidates, key=lambda t: usage[t.id])
         fewest = usage[least_used_topics[0].id][0]
         tied = [t for t in least_used_topics if usage[t.id][0] == fewest]
         pool = tied if len(tied) >= 3 else least_used_topics[:3]
@@ -808,8 +875,12 @@ def pick_next_topic(db: Session, page_id: int | None = None) -> tuple[ContentTop
         return selected, "explore"
 
     if page_id is not None:
-        winner = _rotate_focus(db, page_id, focus_winners(db, page_id, topics, weights_by_topic))
+        winners = focus_winners(db, page_id, topics, weights_by_topic, limit=FOCUS_FALLBACK_SIZE)
+        winner = _rotate_focus(db, page_id, winners, held)
         selected = winner["fresh_variants"][0] if winner["fresh_variants"] else winner["leader"]
+        for skipped in winner["skipped"]:
+            logger.info(f"[Feedback Loop] '{skipped['leader'].title}' held: posted {NETWORK_FAMILY_CAP}x "
+                        f"across the pages in {NETWORK_WINDOW_HOURS}h, free at {held[skipped['key']]:%H:%M} UTC.")
         logger.info(
             f"[Feedback Loop] FOCUS mode winner #{winner['slot'] + 1} "
             f"'{winner['leader'].title}' -> {selected.title}"

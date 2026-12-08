@@ -55,6 +55,8 @@ from core.feedback_loop import (
     focus_winners,
     cross_page_trials,
     TRIAL_POSTS,
+    network_family_load,
+    held_until,
 )
 from core.topic_evolution import evolve_topics, retire_topic, reactivate_topic
 from core import comment_reply
@@ -813,6 +815,7 @@ def analytics_summary(page: Optional[int] = None, db: Session = Depends(get_db))
             winners = focus_winners(db, page)
             restarted = page_row and page_row.focus_leader_key != (winners[0]["key"] if winners else None)
             learning["next_rank"] = 1 if restarted or not winners else (page_row.focus_cursor or 0) % len(winners) + 1
+            load = network_family_load(db)
             learning["rotation"] = [
                 {
                     "rank": i,
@@ -820,6 +823,8 @@ def analytics_summary(page: Optional[int] = None, db: Session = Depends(get_db))
                     "avg_reach": round(w["avg_reach"]),
                     "posts": w["posts"],
                     "fresh_variants": len(w["fresh_variants"]),
+                    # posted the network cap's number of times on all pages in 24h
+                    "held_until": iso_utc(held_until(load, w["key"])),
                 }
                 for i, w in enumerate(winners, start=1)
             ]
