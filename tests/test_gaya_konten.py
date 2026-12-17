@@ -73,6 +73,7 @@ SPECIMEN_KEYS = {
     "black_sand_indicator", "pyrite_vs_gold_test", "gold_in_quartz_veins", "gossan_iron_hats", "gold_host_rocks",
     "raw_gold_sizes", "mica_vs_gold", "your_first_flake", "mariposite_mother_lode", "carlin_invisible_gold",
     "volcanic_banded_quartz", "banded_iron_formation_gold", "arsenopyrite_gold_sulfide", "test_a_promising_rock",
+    "gold_pathfinder_minerals", "nugget_shapes_source", "meteorite_or_meteorwrong",
 }
 
 

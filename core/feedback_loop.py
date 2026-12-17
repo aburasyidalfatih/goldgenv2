@@ -65,8 +65,8 @@ TRIAL_MIN_POSTS = 3       # mature posts behind that result on the source page
 # on every page (late November 2026), the third and fourth detector post within 24
 # hours across the pages reached about half a page's median, while the first two
 # still did 7-17x. A family already posted NETWORK_FAMILY_CAP times on all pages
-# together in the last NETWORK_WINDOW_HOURS is held: rotation, trials and
-# exploration use another subject until it frees up.
+# together in the last NETWORK_WINDOW_HOURS is held: tests of new base topics,
+# rotation, trials and exploration use another subject until it frees up.
 NETWORK_FAMILY_CAP = 2
 NETWORK_WINDOW_HOURS = 24
 # Winners #4..#6 stand in when the page's whole top 3 is held.
@@ -812,23 +812,28 @@ def pick_next_topic(db: Session, page_id: int | None = None) -> tuple[ContentTop
     another page's result as a reason to try, and then this page's reach decides.
 
     Network cap: a family that already went out NETWORK_FAMILY_CAP times on all
-    pages together in the last NETWORK_WINDOW_HOURS is held, and trials,
-    exploration and the rotation use another subject until it frees up.
+    pages together in the last NETWORK_WINDOW_HOURS is held, and tests, trials,
+    exploration and the rotation use another subject until it frees up (a test
+    takes a held topic only when every untested one is held).
     """
     topics = topics_for_page(db, page_id)
     if not topics:
         raise ValueError("Database topik kosong.")
 
     if page_id is not None:
-        untested = learning_phase(db, page_id)["untested"]
-        if untested:
-            selected = random.choice(untested)
-            logger.info(f"[Feedback Loop] TEST mode ({len(untested)} base topic(s) left) "
-                        f"selected topic: {selected.title}")
-            return selected, "test"
-
         load = network_family_load(db)
         held = {key: until for key in load if (until := held_until(load, key))}
+
+        untested = learning_phase(db, page_id)["untested"]
+        if untested:
+            # New base topics reach every page at once; one already sent out
+            # NETWORK_FAMILY_CAP times waits while the others are tested, unless
+            # every untested topic is held.
+            free = [t for t in untested if _family_key(t) not in held]
+            selected = random.choice(free or untested)
+            logger.info(f"[Feedback Loop] TEST mode ({len(untested)} base topic(s) left, "
+                        f"{len(untested) - len(free)} held) selected topic: {selected.title}")
+            return selected, "test"
 
         if _trial_due(db, page_id):
             trials = [t for t in cross_page_trials(db, page_id) if t["key"] not in held]

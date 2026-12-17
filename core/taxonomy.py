@@ -388,6 +388,53 @@ SEED_TOPICS = [
         "core_concept": "A rock that looks promising needs testing, not guessing. First check the clues: rusty staining, honeycomb holes where sulfides weathered out, quartz with metallic crystals, and unusual weight from heavy sulfides. Then crush a small piece to powder, pan it like gravel, and look for a gold tail behind the black sand, which shows free gold. Most gold in rock is too fine to see, so a blank pan is not the final word: a fire assay from a lab measures it exactly.",
         "visual_blueprint": "Vintage step-by-step field guide poster titled 'FOUND A PROMISING ROCK?'. Numbered illustrated sequence: 1 Look for Clues (rusty, vuggy quartz specimen under a magnifier), 2 Crush to Powder (mortar and pestle), 3 Pan the Powder (gold pan with a thin gold tail behind black sand), 4 Send for Fire Assay (lab crucible and sample bag). Side box 'A BLANK PAN IS NOT THE FINAL WORD: Most gold in rock is invisible'. Bottom panels: Rusty Quartz, Boxwork Holes, Gold Tail, Assay Certificate. Aged parchment.",
         "weight": 1.0
+    },
+    # ------------------------------------------------------------------
+    # December 2026: subjects that drew heavy comments and shares on another
+    # gold-prospecting page and were missing from the curriculum. The nugget depth
+    # and nugget shape topics stay close to the metal detector, the strongest
+    # subject on every Fanspage, as families of their own, so the network cap on
+    # the detector family does not hold them back.
+    # ------------------------------------------------------------------
+    {
+        "category": "Minerals",
+        "topic_key": "gold_pathfinder_minerals",
+        "title": "Gold's Companion Minerals: Six Pathfinders Worth Knowing",
+        "core_concept": "The hot fluids that carry gold rarely deposit it alone. Pyrite, arsenopyrite, chalcopyrite, galena, stibnite and scheelite often form in the same veins, and they are much easier to spot than the gold, which is often too fine to see. Scheelite even glows bright blue-white under a short-wave UV lamp at night. Finding these companions in vein quartz or float shows that gold-bearing fluids passed through, so that ground deserves a closer look.",
+        "visual_blueprint": "Vintage mineral specimen poster titled 'GOLD'S COMPANION MINERALS'. Six specimen drawings in two rows: 'PYRITE: Brassy Cubes', 'ARSENOPYRITE: Silver Wedges', 'CHALCOPYRITE: Brassy-Green, Tarnished', 'GALENA: Heavy Gray Cubes', 'STIBNITE: Gray Blades', 'SCHEELITE: Glows Blue Under UV'. A small inset of a quartz vein carrying several of them with a speck of gold. Aged parchment.",
+        "weight": 1.0
+    },
+    {
+        "category": "Equipment",
+        "topic_key": "nugget_depth_big_finds",
+        "title": "How Deep Do Nuggets Hide? What the Big Finds Teach Detectorists",
+        "core_concept": "A detector hears bigger gold deeper: a small nugget may only sound within a few inches, while a large one can answer from a foot or more down. Most detector nuggets come from the top foot of soil and from cracks in shallow bedrock, and even giants can sit close to the surface. The 875-ounce Hand of Faith, found with a metal detector in Australia in 1980, lay only about 12 inches down, and California's 156-ounce Mojave Nugget was also a detector find, in 1977.",
+        "visual_blueprint": "Vintage field guide poster titled 'HOW DEEP DO NUGGETS HIDE?'. Cross-section of desert soil over bedrock with a depth ruler in inches down the side. A prospector sweeping a gold detector at the surface, with detection fields of different depths reaching a small nugget a few inches down, a medium nugget near 8 inches and a large nugget near 12 inches resting in a bedrock crack. Label 'MOST FINDS: TOP FOOT'. Bottom panels: Hand of Faith (875 oz, 12 in), Mojave Nugget (156 oz), Bedrock Crack, Nugget in Hand. Aged parchment.",
+        "weight": 1.0
+    },
+    {
+        "category": "Minerals",
+        "topic_key": "nugget_shapes_source",
+        "title": "Nugget Shapes: What Your Gold Says About Its Source",
+        "core_concept": "A nugget's shape records its journey. Rough, spiky or crystalline gold, often with quartz still attached, has barely moved from the vein it came from. Gold that tumbled through gravel in moving water gets hammered smooth, rounded and often flattened. So a patch of rough, quartzy nuggets suggests the lode is close by, while smooth, flat nuggets have traveled farther downstream from their source.",
+        "visual_blueprint": "Vintage specimen poster titled 'NUGGET SHAPES'. Six photo-realistic gold nuggets in a row from rough to smooth: 'CRYSTALLINE: Near the Vein', 'QUARTZ-ATTACHED: Close to Source', 'ROUGH & SPIKY: Short Trip', 'ROUNDED: Tumbled Far', 'FLAT PANCAKE: Hammered by Gravel', 'WATER-WORN: Long Journey'. An arrow along the bottom from 'SOURCE VEIN' to 'DOWNSTREAM'. Aged parchment.",
+        "weight": 1.0
+    },
+    {
+        "category": "Minerals",
+        "topic_key": "meteorite_or_meteorwrong",
+        "title": "Meteorite or Meteor-Wrong? How to Tell a Real Space Rock",
+        "core_concept": "Most meteorites contain iron-nickel metal, so they feel heavy for their size and a magnet sticks to them. Fresh ones wear a thin black fusion crust, sometimes dimpled with thumbprint-like regmaglypts, and a cut or ground face shows shiny metal flecks. The usual meteor-wrongs are magnetite and hematite, which leave a black or red-brown streak on unglazed tile where most meteorites leave little or none, and slag, which is full of the gas bubbles meteorites almost never have.",
+        "visual_blueprint": "Vintage specimen poster titled 'METEORITE OR METEOR-WRONG?'. Six specimens in two rows. Top row 'REAL METEORITES': 'IRON METEORITE: Heavy, Thumbprint Dimples', 'STONY METEORITE: Black Fusion Crust', 'CUT FACE: Shiny Metal Flecks'. Bottom row 'METEOR-WRONGS': 'MAGNETITE: Black Streak', 'HEMATITE: Red-Brown Streak', 'SLAG: Gas Bubbles'. A small magnet and a streak plate beside them. Aged parchment.",
+        "weight": 1.0
+    },
+    {
+        "category": "Fluvial",
+        "topic_key": "moss_gold_creek_roots",
+        "title": "Moss Gold: How Creekside Moss and Roots Trap Fine Gold",
+        "core_concept": "Thick moss, grass roots and tree roots growing on rocks and banks inside the high-water line work like a natural carpet sluice. Every flood pushes fine gold through them, and the fibers hold it while the light sand washes away. Peel the moss off, rinse it hard into a bucket, then pan what settles. The best mats grow where flood water ran over them and slowed, and they can pay even where the gravel nearby looks poor.",
+        "visual_blueprint": "Vintage field guide poster titled 'MOSS GOLD'. Cutaway of a forest creek at low water with a dashed 'HIGH-WATER LINE' on the banks. Green moss mats on boulders and a root-laced bank with fine gold flakes caught deep in the fibers, magnified in one circle. Labels: 'MOSS ON BOULDERS', 'ROOT MAT', 'FLOOD LINE', 'SLOW WATER'. Bottom panels: Peel the Moss, Rinse in Bucket, Pan the Fines, Gold in Pan. Aged parchment.",
+        "weight": 1.0
     }
 ]
 
