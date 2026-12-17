@@ -170,3 +170,39 @@ def test_fanspage_lama_3_4_pindah_ke_4_5_saat_start(client, make_page, db):
     db.expire_all()
     rasio = {p.id: p.aspect_ratio for p in db.query(FacebookPage)}
     assert rasio[lama["id"]] == "4:5" and rasio[persegi["id"]] == "1:1"
+
+
+# ------------------------------------------------------------ foto profil kedaluwarsa
+
+def _halaman_dengan_foto_lama(db, page_id):
+    from database.models import FacebookPage
+    row = db.get(FacebookPage, page_id)
+    row.picture_url = "https://scontent-cgk2-1.xx.fbcdn.net/v/foto.jpg?oe=693BF2C5"   # kedaluwarsa 12 Des 2026
+    row.name = "Nama Lama"
+    db.commit()
+    return row
+
+
+def test_pengecekan_malam_menyimpan_foto_profil_terbaru(client, db, make_page, fake_facebook, fake_metrics):
+    """Link foto Facebook berlaku ±4 hari; dulu hanya diperbarui lewat tombol Verifikasi."""
+    import scheduler as scheduler_module
+    page = make_page("100")
+    row = _halaman_dengan_foto_lama(db, page["id"])
+
+    scheduler_module.metrics_sync_job()
+
+    db.refresh(row)
+    assert row.picture_url == "https://example.test/100.jpg"
+    assert row.name == "Halaman 100" and row.fan_count == 1234
+
+
+def test_token_bermasalah_foto_lama_dibiarkan(client, db, make_page, fake_facebook, fake_metrics):
+    import scheduler as scheduler_module
+    page = make_page("100")
+    row = _halaman_dengan_foto_lama(db, page["id"])
+    fake_facebook["fail_verify"].add("100")
+
+    scheduler_module.metrics_sync_job()
+
+    db.refresh(row)
+    assert row.picture_url.endswith("oe=693BF2C5") and row.name == "Nama Lama"

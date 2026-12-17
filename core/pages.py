@@ -108,6 +108,19 @@ def default_page(db: Session) -> FacebookPage | None:
     )
 
 
+def apply_profile(page: FacebookPage, result: dict) -> None:
+    """
+    Copies what a successful verification reports about the page onto it: name,
+    picture, link and follower count. The picture is a signed Facebook CDN link
+    that stops loading after about four days (its `oe=` parameter), so the
+    nightly token check stores the fresh one every time, not only "Verifikasi".
+    """
+    page.name = result.get("page_name") or page.name
+    page.picture_url = result.get("picture_url") or page.picture_url
+    page.link = result.get("link") or page.link
+    page.fan_count = result.get("fan_count", page.fan_count) or 0
+
+
 def verify_page_credentials(page_id: str, access_token: str) -> dict:
     """Checks credentials against the Graph API without storing anything."""
     return test_facebook_credentials(page_id, access_token)
@@ -286,10 +299,7 @@ def reverify_page(db: Session, page_row_id: int) -> dict:
         db.query(FacebookPage).filter(FacebookPage.page_id == canonical, FacebookPage.id != page.id).first()
     ):
         page.page_id = canonical
-    page.name = result.get("page_name") or page.name
-    page.picture_url = result.get("picture_url") or page.picture_url
-    page.link = result.get("link") or page.link
-    page.fan_count = result.get("fan_count", page.fan_count) or 0
+    apply_profile(page, result)
     page.token_status = "Terverifikasi"
     page.last_verified_at = datetime.now(timezone.utc)
     if page.ig_enabled:

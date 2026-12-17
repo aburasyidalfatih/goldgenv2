@@ -386,6 +386,13 @@ function autoPosterApp() {
         // Temporary "delete all Facebook posts" runs, per page row id.
         pageCleanup: {},
 
+        // Profile picture links that failed to load (Facebook's signed links expire
+        // after about four days; the nightly check stores fresh ones). Those show the
+        // placeholder icon instead of a broken image.
+        brokenPictures: {},
+        pictureOk(url) { return !!url && !this.brokenPictures[url]; },
+        pictureFailed(url) { if (url) this.brokenPictures[url] = true; },
+
         // ---------- lifecycle ----------
         async initApp() {
             this.installDialogFocus();

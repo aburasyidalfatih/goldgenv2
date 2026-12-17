@@ -44,7 +44,7 @@ from core.threads import process_page_threads
 from core.gemini_client import generate_post_content
 from core.imagen_client import generate_poster_image
 from core.fb_client import publish_photo_to_page
-from core.pages import verify_page_credentials
+from core.pages import apply_profile, verify_page_credentials
 from core.notifier import notify
 from core.backup import create_backup, latest_backup_age_hours
 
@@ -398,6 +398,10 @@ def metrics_sync_job():
                        "(Token sering tidak berlaku setelah password Facebook diganti.)",
                        cooldown_hours=20)
                 continue
+            # The check also returns a fresh profile picture link; the stored one
+            # stops loading after about four days.
+            apply_profile(page, check)
+            db.commit()
             logger.info(f"[Scheduler] Syncing metrics for '{page.name}'...")
             update_all_post_metrics(db, page.page_id, page.access_token, page.id)
 
