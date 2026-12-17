@@ -595,6 +595,57 @@ def _mature_reach(db: Session, page_id: int) -> tuple[dict, dict, float]:
     return per_topic, per_family, median
 
 
+# Title examples shown to the model that writes new variants. Across the four
+# Fanspages (December 2026), what worked depended on the subject: decision and
+# myth titles reached 4-6x the page median in the detector and boulder families
+# where field-step titles stayed near 1x, yet field steps did better in How to
+# Pan. So the examples come from the winner's own family, every post judged
+# against its own page's median reach.
+EXAMPLE_WINDOW_DAYS = 60
+EXAMPLE_COUNT = 4
+EXAMPLE_MIN_POSTS = 8
+
+
+def family_title_examples(db: Session, family_key: int) -> dict | None:
+    """
+    The strongest and weakest AI-variant titles of one topic family on all pages,
+    as {"best": [(title, ratio)], "worst": [...], "posts": n}, where ratio is the
+    post's reach over its page's median (mature current-style posts of the last
+    EXAMPLE_WINDOW_DAYS; a title posted more than once gets its average). None
+    when the family has fewer than EXAMPLE_MIN_POSTS such posts.
+    """
+    since = max(STYLE_EPOCH, _naive_utc_cutoff(EXAMPLE_WINDOW_DAYS))
+    rows = (db.query(Post.page_id, Post.topic_id, ContentTopic.base_topic_id, ContentTopic.source,
+                     ContentTopic.title, PostMetric.reach)
+              .join(PostMetric, PostMetric.post_id == Post.id)
+              .join(ContentTopic, ContentTopic.id == Post.topic_id)
+              .filter(Post.status == "published", Post.published_at.isnot(None),
+                      Post.published_at >= since, Post.published_at <= _mature_cutoff())
+              .all())
+    by_page = {}
+    for page_id, _, _, _, _, reach in rows:
+        by_page.setdefault(page_id, []).append(reach or 0)
+    medians = {page_id: statistics.median(values) for page_id, values in by_page.items()}
+
+    ratios = {}
+    for page_id, topic_id, base_id, source, title, reach in rows:
+        if source != "ai" or (base_id or topic_id) != family_key or not medians[page_id]:
+            continue
+        ratios.setdefault(title, []).append((reach or 0) / medians[page_id])
+    posts = sum(len(values) for values in ratios.values())
+    if posts < EXAMPLE_MIN_POSTS:
+        return None
+    ranked = sorted(((sum(v) / len(v), title) for title, v in ratios.items()), reverse=True)
+    count = min(EXAMPLE_COUNT, len(ranked) // 2)
+    if not count:
+        return None
+    return {
+        "best": [(title, round(ratio, 1)) for ratio, title in ranked[:count]],
+        "worst": [(title, round(ratio, 2)) for ratio, title in ranked[-count:]],
+        "posts": posts,
+    }
+
+
 def _damped_reach(stats: tuple, prior: float) -> float:
     """Average reach pulled toward `prior` by REACH_PRIOR_POSTS; 0 when nothing is measured."""
     posts, total = stats

@@ -11,12 +11,13 @@ import json
 import logging
 from datetime import datetime, timezone
 
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from config import DEFAULT_TEXT_MODEL, DEFAULT_CONTENT_LANGUAGE
 from database.models import ContentTopic
 from core.ai_provider import call_with_fallback, complete_json
-from core.feedback_loop import topic_reach_summary, window_performance
+from core.feedback_loop import family_title_examples, topic_reach_summary, window_performance
 from core.taxonomy import SEED_TOPICS
 
 logger = logging.getLogger(__name__)
@@ -30,6 +31,13 @@ CATEGORY_CHOICES = " | ".join(ALLOWED_CATEGORIES)
 NEW_TOPIC_WEIGHT = 1.4
 
 MIN_WINNER_REACH = 1  # a winner must have at least some measured reach
+
+# Story angles a variant may take (December 2026). Across the four Fanspages, 60%
+# of the variants were narrow field steps ("Test the Wake Along the Boulder's
+# Flank"), and only 15% of those reached 3x their page's median, against 39% of
+# myth titles and 22% of decision or question titles.
+ANGLES = ("keputusan", "mitos", "pertanyaan", "langkah")
+ANGLE_CHOICES = " | ".join(ANGLES)
 
 
 def slugify(text_value: str) -> str:
@@ -55,6 +63,22 @@ def _is_duplicate_title(db: Session, title: str) -> bool:
     return False
 
 
+def _examples_section(title_examples: dict | None) -> str:
+    """The winner family's strongest and weakest variant titles, when measured."""
+    if not title_examples:
+        return ""
+    best = "\n".join(f"- \"{title}\": {ratio}x median" for title, ratio in title_examples["best"])
+    worst = "\n".join(f"- \"{title}\": {ratio}x median" for title, ratio in title_examples["worst"])
+    return f"""
+JUDUL VARIASI KELUARGA PEMENANG #1 DI SEMUA FANSPAGE
+(jangkauan dibanding median halamannya, {title_examples['posts']} postingan terukur):
+Paling kuat — tiru SUDUT ceritanya, bukan kata-katanya:
+{best}
+Paling lemah — hindari sudut seperti ini:
+{worst}
+"""
+
+
 def build_evolution_prompt(
     winners: list,
     existing_titles: list,
@@ -62,6 +86,7 @@ def build_evolution_prompt(
     language: str = DEFAULT_CONTENT_LANGUAGE,
     base_curriculum: list = None,
     window_days: int = 7,
+    title_examples: dict | None = None,
 ) -> str:
     winner_lines = []
     for i, w in enumerate(winners, start=1):
@@ -89,30 +114,43 @@ bukan konsep yang berdiri sendiri:
 
 TOPIK PEMENANG HALAMAN INI (#1 adalah topik yang harus divariasikan):
 {chr(10).join(winner_lines)}
-
-JUDUL YANG SUDAH ADA (jangan pakai judul yang sama persis):
+{_examples_section(title_examples)}
+JUDUL YANG SUDAH ADA DI KELUARGA PEMENANG #1 (jangan pakai judul yang sama persis):
 {chr(10).join('- ' + t for t in existing_titles)}
 
 TUGAS:
 Audiens halaman ini terbukti luas menjangkau TOPIK PEMENANG #1. Rancang
 {max_new} topik edukasi BARU yang merupakan VARIASI DEKAT dari pemenang #1:
 1. Kemiripan sekitar 90% dengan pemenang #1: subjek, mekanisme geologi/hidrolika,
-   dan jenis pembaca yang sama. Yang baru hanya ±10%: sudut pandang, contoh
-   lapangan, pertanyaan lanjutan, kesalahan umum, atau situasi spesifik.
-2. Jangan berpindah ke subjek lain; pemenang #2 dan #3 hanya konteks pendukung.
-3. Berakar pada materi dasar yang sama dengan pemenang #1 (sebutkan judul persis
+   dan jenis pembaca yang sama. Yang baru adalah SUDUT CERITANYA, pilih salah satu:
+   - "keputusan": pilihan atau perbandingan yang harus diambil pembaca
+     (A vs B, "Which ...?", "Choose ... by ...").
+   - "mitos": salah kaprah yang memang umum di kalangan prospector, lalu koreksi
+     yang benar secara fisika/geologi ("... Isn't ...", "The ... Myth").
+   - "pertanyaan": pertanyaan besar yang memancing rasa ingin tahu
+     ("Why ...?", "How deep ...?", "Where ...?").
+   - "langkah": teknik lapangan, hanya bila manfaatnya langsung jelas dari judulnya.
+2. Bila membuat lebih dari satu topik, setiap topik memakai sudut yang berbeda.
+3. Hindari judul berupa satu langkah sempit di satu titik kecil dari fitur yang sama
+   (mis. "Test the Wake Along the Boulder's Flank", "Pan the Wake's Quiet-to-Fast
+   Boundary"): di semua Fanspage, judul seperti ini paling jarang menjangkau luas.
+4. Judul harus langsung dipahami pemula, tanpa istilah teknis seperti "transect"
+   atau "reattachment point".
+5. Jangan berpindah ke subjek lain; pemenang #2 dan #3 hanya konteks pendukung.
+6. Berakar pada materi dasar yang sama dengan pemenang #1 (sebutkan judul persis
    materi dasar itu di field "base_topic").
-4. Tetap berbasis prinsip fisika/geologi yang benar dan bisa dipraktikkan di lapangan.
-5. Punya potensi visual kuat sebagai poster infografis vintage field guide.
-6. Judul ditulis dalam {caption_lang}, singkat dan menarik, berbeda dari judul yang sudah ada.
+7. Tetap berbasis prinsip fisika/geologi yang benar dan bisa dipraktikkan di lapangan.
+8. Punya potensi visual kuat sebagai poster infografis vintage field guide.
+9. Judul ditulis dalam {caption_lang}, singkat dan menarik, berbeda dari judul yang sudah ada.
 
 Balas HANYA dengan JSON valid dengan bentuk:
 {{
   "topics": [
     {{
       "base_topic": "Judul PERSIS salah satu materi dasar di kurikulum di atas",
+      "angle": "{ANGLE_CHOICES}",
       "category": "{CATEGORY_CHOICES}",
-      "title": "Judul topik yang spesifik dan menggugah rasa ingin tahu",
+      "title": "Judul topik yang menggugah rasa ingin tahu",
       "core_concept": "2-4 kalimat menjelaskan prinsip geologi/hidrolika di baliknya, termasuk angka atau mekanisme konkret.",
       "visual_blueprint": "Deskripsi detail poster infografis: judul banner, diagram penampang, panah aliran, panel identifikasi mineral, tekstur kertas tua.",
       "why_this_works": "1 kalimat: apa yang sama dengan pemenang #1 dan sudut baru apa yang ditambahkan."
@@ -133,19 +171,22 @@ def generate_topic_variants(
     window_days: int = 7,
     provider: str = "gemini",
     reasoning: str | None = None,
+    title_examples: dict | None = None,
 ) -> list:
     """Calls the chosen text model and returns the raw list of proposed topic dicts."""
     system_instruction = (
         "You are a senior content strategist and field geologist for a gold prospecting "
-        "education page. The page teaches a fixed base curriculum; your job is to write "
-        "advanced chapters that deepen that curriculum, never standalone trivia. "
+        "education page. The page teaches a fixed base curriculum; your job is to find fresh "
+        "story angles on its proven subjects (a decision to make, a common myth, a big question) "
+        "that a broad audience of hobby prospectors wants to read, never standalone trivia. "
         "Topics must be scientifically accurate, practically useful in the field, and "
         "visually strong as infographic posters. You never repeat an existing topic."
     )
 
     raw = complete_json(
         provider, api_key, model_name, system_instruction,
-        build_evolution_prompt(winners, existing_titles, max_new, language, base_curriculum, window_days),
+        build_evolution_prompt(winners, existing_titles, max_new, language, base_curriculum, window_days,
+                               title_examples),
         0.9,  # higher: we want genuinely new angles
         reasoning=reasoning,
     )
@@ -244,6 +285,7 @@ def validate_variant(raw_topic: dict) -> dict | None:
         return None
     if category not in ALLOWED_CATEGORIES:
         category = "Geology"  # safe default rather than dropping a good topic
+    angle = text("angle").lower()
 
     return {
         "title": title[:200],
@@ -252,6 +294,7 @@ def validate_variant(raw_topic: dict) -> dict | None:
         "category": category,
         "base_topic": text("base_topic"),
         "why_this_works": text("why_this_works")[:500],
+        "angle": angle if angle in ANGLES else "",   # an unknown angle never drops the topic
     }
 
 
@@ -336,7 +379,19 @@ def evolve_topics(
             "window": performance,
         }
 
-    existing_titles = [t.title for t in db.query(ContentTopic).all()]
+    parent = db.query(ContentTopic).filter(ContentTopic.id == winners[0]["topic_id"]).first()
+
+    # Only the winner family's own titles: those are the ones a new variant could
+    # repeat (the duplicate check below still covers every title). The full list of
+    # 400+ titles pushed the model toward ever narrower angles.
+    if parent is not None:
+        family = parent.base_topic_id or parent.id
+        existing_titles = [t.title for t in db.query(ContentTopic).filter(
+            or_(ContentTopic.base_topic_id == family, ContentTopic.id == family))]
+        title_examples = family_title_examples(db, family)
+    else:
+        existing_titles = [t.title for t in db.query(ContentTopic).all()]
+        title_examples = None
 
     # The base curriculum is the learning material every new topic must extend.
     base_curriculum = [
@@ -361,12 +416,12 @@ def evolve_topics(
             window_days=window_days,
             provider=provider,
             reasoning=reasoning,
+            title_examples=title_examples,
         )
     except Exception as e:
         logger.exception("Topic evolution failed")
         return {"success": False, "message": f"Gagal membuat topik baru: {e}"}
 
-    parent = db.query(ContentTopic).filter(ContentTopic.id == winners[0]["topic_id"]).first()
     created, skipped = [], []
 
     for raw_topic in proposals[:max_new]:
@@ -401,7 +456,7 @@ def evolve_topics(
                 f"Variasi dekat dari pemenang: "
                 f"\"{winners[0]['topic_title']}\" (rata-rata reach {winners[0]['avg_reach']:,.0f}). "
                 f"{variant['why_this_works']}"
-            ).strip(),
+            ).strip() + (f" Sudut: {variant['angle']}." if variant["angle"] else ""),
             created_at=datetime.now(timezone.utc),
             is_active=True,
         )
