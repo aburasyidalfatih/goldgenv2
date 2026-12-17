@@ -142,6 +142,9 @@ def _reset_state():
         for setting in session.query(AppSetting).all():
             if setting.key in ("gemini_api_key", "gemini_verified_fp", "openai_verified_fp"):
                 setting.value = ""
+        # A provider refusal recorded by one test must not change the next one's alerts.
+        session.query(AppSetting).filter(AppSetting.key.in_(("ai_outage", "ai_fallback_enabled"))).delete(
+            synchronize_session=False)
         session.commit()
     finally:
         session.close()

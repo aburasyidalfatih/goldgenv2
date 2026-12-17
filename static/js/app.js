@@ -47,6 +47,21 @@ function autoPosterApp() {
             return [...new Set([this.settings.text_provider || 'gemini', this.settings.image_provider || 'gemini'])];
         },
         get aiLabel() { return this.usedProviders.map(p => this.providerLabel(p)).join(' + '); },
+        // The provider(s) that stand in when a configured one refuses the account.
+        get fallbackProviders() {
+            return [...new Set(this.usedProviders.map(p => p === 'openai' ? 'gemini' : 'openai'))];
+        },
+        get fallbackLabel() { return this.fallbackProviders.map(p => this.providerLabel(p)).join(' + '); },
+        get fallbackStatus() {
+            return this.fallbackProviders.every(p => this.providerState(p) === 'Terhubung') ? 'Terhubung' : 'Belum diverifikasi';
+        },
+        // posts.ai_fallback, e.g. "gemini:text+image" -> what the other provider made.
+        fallbackParts(note) {
+            const [provider, roles = ''] = (note || '').split(':');
+            const made = roles.split('+').map(r => r === 'text' ? 'caption' : r === 'image' ? 'poster' : r).filter(Boolean);
+            return { label: `Cadangan ${this.providerLabel(provider)}`,
+                     title: `${made.join(' & ')} dibuat ${this.providerLabel(provider)} karena penyedia utama menolak (kredit habis/kunci ditolak) atau gagal di percobaan terakhir slot` };
+        },
         get aiMissingKey() {
             const missing = this.usedProviders.find(p => !this.settings[`${p}_api_key`]);
             return missing ? this.providerLabel(missing) : '';
@@ -292,12 +307,13 @@ function autoPosterApp() {
             openai_image_quality: 'medium',
             text_provider: 'gemini',
             image_provider: 'gemini',
+            ai_fallback_enabled: 'true',
             auto_topic_evolution: 'true',
             topic_window_days: '7',
             max_new_topics_per_cycle: '2'
         },
         settingsDirty: false,
-        schedule: { enabled: false, timezone: '', pages: [], next_run: null, next_evolution: null },
+        schedule: { enabled: false, timezone: '', pages: [], next_run: null, next_evolution: null, ai_outage: [] },
 
         // Fanspage management
         pages: [],
@@ -1155,7 +1171,8 @@ function autoPosterApp() {
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
                         api_key: this.settings.gemini_api_key,
-                        model_name: this.settings.gemini_text_model
+                        model_name: this.settings.gemini_text_model,
+                        image_model: this.settings.gemini_image_model
                     })
                 });
                 const data = await res.json();

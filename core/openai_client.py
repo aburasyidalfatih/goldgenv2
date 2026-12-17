@@ -48,6 +48,29 @@ class OpenAIUnavailable(RuntimeError):
     """OpenAI answered, but is overloaded or failing for a moment (rate limit, 5xx)."""
 
 
+class OpenAIUnusable(RuntimeError):
+    """OpenAI refuses this account until the user acts. `reason`: 'credit' or 'key'."""
+    reason = "key"
+
+
+class OpenAIOutOfCredit(OpenAIUnusable):
+    """The balance or quota is used up (or billing is off): topping up fixes it."""
+    reason = "credit"
+
+
+class OpenAIKeyRejected(OpenAIUnusable):
+    """The key is invalid, revoked or not allowed to make this request (401/403)."""
+    reason = "key"
+
+
+# Codes OpenAI uses for an empty balance or a spending limit reached.
+CREDIT_ERROR_CODES = {"insufficient_quota", "billing_hard_limit_reached", "billing_not_active"}
+# An exhausted balance has also come back without one of those codes (10-11 Dec
+# 2026: the slots were retried for an hour each as if OpenAI were busy), so the
+# message is read too. A rate limit message never mentions these words.
+CREDIT_ERROR_WORDS = ("quota", "billing", "credit", "balance")
+
+
 def _error_code(response) -> str:
     try:
         error = response.json()["error"]
@@ -56,15 +79,30 @@ def _error_code(response) -> str:
         return ""
 
 
+def _out_of_credit(response, message: str) -> bool:
+    status = response.status_code
+    if status == 402:
+        return True
+    if status not in (400, 403, 429):
+        return False
+    if _error_code(response) in CREDIT_ERROR_CODES:
+        return True
+    text = message.lower()
+    return status != 400 and "rate limit" not in text and any(word in text for word in CREDIT_ERROR_WORDS)
+
+
 def _raise_for_error(response) -> None:
     if response.status_code < 400:
         return
     message = _error_message(response)
-    # 429 means both a passing rate limit and an exhausted balance
-    # ("insufficient_quota"); only the first goes away by waiting.
-    if response.status_code >= 500 or (response.status_code == 429
-                                       and _error_code(response) != "insufficient_quota"):
+    # 429 means both a passing rate limit and an exhausted balance; only the
+    # first goes away by waiting.
+    if _out_of_credit(response, message):
+        raise OpenAIOutOfCredit(f"Kredit/kuota OpenAI habis (HTTP {response.status_code}): {message}")
+    if response.status_code >= 500 or response.status_code == 429:
         raise OpenAIUnavailable(f"OpenAI sedang sibuk atau gangguan (HTTP {response.status_code}): {message}")
+    if response.status_code in (401, 403):
+        raise OpenAIKeyRejected(f"OpenAI menolak kunci API (HTTP {response.status_code}): {message}")
     raise RuntimeError(f"OpenAI menolak permintaan: {message}")
 
 

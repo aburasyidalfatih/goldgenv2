@@ -175,6 +175,10 @@ class Post(Base):
     # Why the topic was picked: 'test', 'focus', 'explore', 'trial' (cross-page
     # trial) or 'weighted'; None when the user chose the topic or for older posts.
     pick_reason = Column(String(20), nullable=True)
+    # Set when the other AI provider stood in for the configured one (out of
+    # credit, key rejected, or a slot's last try): "<provider>:text", ":image",
+    # or ":text+image". Lets the reach of such posts be compared later.
+    ai_fallback = Column(String(40), nullable=True)
 
     # First-comment promotion: None (not yet) | 'posting' | 'posted' | 'failed'
     promo_status = Column(String(20), nullable=True)

@@ -28,7 +28,15 @@ from core.feedback_loop import (
 )
 from core.topic_evolution import evolve_topics
 from core.maintenance import remove_generated_image, cleanup_orphan_images
-from core.ai_provider import ai_backend, is_transient_ai_error
+from core.ai_provider import (
+    FallbackFailed,
+    ai_backend,
+    ai_outages,
+    call_with_fallback,
+    fallback_note,
+    is_transient_ai_error,
+    unusable_reason,
+)
 from core.comment_reply import process_page_comments
 from core.promo_comment import process_page_promos
 from core.instagram import process_page_instagram
@@ -161,22 +169,32 @@ def auto_generate_and_post_job(page_row_id: int, retry_until: datetime | None = 
             "visual_blueprint": topic.visual_blueprint,
         }
 
+        # The slot's last try before it is given up: a passing AI failure then
+        # falls back to the other provider instead of costing the slot.
+        final_attempt = (retry_until is not None
+                         and datetime.now(timezone.utc) + timedelta(minutes=RETRY_INTERVAL_MINUTES) > retry_until)
+
         # 2. Generate copy & prompt
-        content = generate_post_content(text_ai["api_key"], topic_dict, language=lang,
-                                        model_name=text_ai["model"], provider=text_ai["provider"],
-                                        reasoning=text_ai["reasoning"])
+        content, text_used = call_with_fallback(
+            db, "text",
+            lambda ai: generate_post_content(ai["api_key"], topic_dict, language=lang, model_name=ai["model"],
+                                             provider=ai["provider"], reasoning=ai["reasoning"]),
+            primary=text_ai, final_attempt=final_attempt)
 
         # 3. Render the poster
-        filename, abspath = generate_poster_image(
-            api_key=image_ai["api_key"],
-            prompt=content["imagen_prompt"],
-            aspect_ratio=aspect_ratio,
-            model_name=image_ai["model"],
-            provider=image_ai["provider"],
-            quality=image_ai["quality"],
-            theme=page.color_theme if page else None,
-            watermark=page.name if page else None,
-        )
+        (filename, abspath), image_used = call_with_fallback(
+            db, "image",
+            lambda ai: generate_poster_image(
+                api_key=ai["api_key"],
+                prompt=content["imagen_prompt"],
+                aspect_ratio=aspect_ratio,
+                model_name=ai["model"],
+                provider=ai["provider"],
+                quality=ai["quality"],
+                theme=page.color_theme if page else None,
+                watermark=page.name if page else None,
+            ),
+            primary=image_ai, final_attempt=final_attempt)
         poster_sementara = abspath
 
         # 4. Record the post as "publishing" BEFORE uploading. If the app is stopped
@@ -195,6 +213,7 @@ def auto_generate_and_post_job(page_row_id: int, retry_until: datetime | None = 
             caption=content["caption"],
             status="publishing",
             pick_reason=pick_reason,
+            ai_fallback=fallback_note(text_used, image_used),
         )
         db.add(post)
         mark_topic_used(db, topic, page.id)
@@ -211,6 +230,11 @@ def auto_generate_and_post_job(page_row_id: int, retry_until: datetime | None = 
         if poster_sementara:
             remove_generated_image(poster_sementara)
         page_name = page.name if page else f"#{page_row_id}"
+        if unusable_reason(e) and not isinstance(e, FallbackFailed):
+            # Out of credit or key rejected, with no fallback to turn to: the
+            # "ai-unusable" alert already told the user, once for all pages.
+            logger.error(f"[Scheduler] '{page_name}' slot skipped: the AI provider refuses the account.")
+            return
         transient = is_transient_ai_error(e)
         if transient and _schedule_content_retry(page_row_id, page_name, retry_until):
             return
@@ -417,7 +441,8 @@ def comment_reply_job():
             else:
                 logger.warning(f"[Scheduler] '{page.name}' comment reply skipped: {res.get('message')}")
                 minutes = _reply_failure_minutes(page.id)
-                if minutes is not None:
+                # A provider refusing the account was already mailed once for all pages.
+                if minutes is not None and not ai_outages(db):
                     notify(db, f"reply:{page.id}", f"Balas komentar otomatis '{page.name}' terhenti",
                            f"Balasan komentar otomatis untuk '{page.name}' gagal terus selama "
                            f"{minutes} menit terakhir.\n\nPesan: {res.get('message')}", cooldown_hours=12)

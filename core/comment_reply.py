@@ -26,7 +26,7 @@ import requests
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from core.ai_provider import ai_backend, complete_json
+from core.ai_provider import ai_backend, call_with_fallback, complete_json
 from config import DEFAULT_CONTENT_LANGUAGE
 from core.fb_client import fetch_recent_comments, reply_to_comment
 from core.utils import iso_utc, redact_secrets
@@ -329,9 +329,12 @@ def process_page_comments(db: Session, page: FacebookPage, mode: str | None = No
             decision = {"skip": True, "reason": "Foto di komentar tidak bisa dimuat.", "reply": ""}
         else:
             try:
-                decision = generate_comment_reply(
-                    text_ai, page.name, page.content_language or DEFAULT_CONTENT_LANGUAGE, cand["post_message"],
-                    cand["commenter_name"], cand["comment_message"], recent, photo=photo)
+                decision, _ = call_with_fallback(
+                    db, "text",
+                    lambda ai: generate_comment_reply(
+                        ai, page.name, page.content_language or DEFAULT_CONTENT_LANGUAGE, cand["post_message"],
+                        cand["commenter_name"], cand["comment_message"], recent, photo=photo),
+                    primary=text_ai)
             except Exception as e:
                 # Usually quota or a bad key: stop here and retry these comments next run.
                 logger.warning(f"[Replies] AI failed for '{page.name}': {e}")

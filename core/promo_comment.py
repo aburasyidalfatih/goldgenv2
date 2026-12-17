@@ -19,7 +19,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from config import DEFAULT_CONTENT_LANGUAGE
-from core.ai_provider import ai_backend, complete_json
+from core.ai_provider import ai_backend, call_with_fallback, complete_json
 from core.fb_client import comment_on_post
 from core.utils import redact_secrets
 from database.models import FacebookPage, Post
@@ -129,8 +129,12 @@ def _fallback(language: str, url: str, previous: list) -> str:
     return random.choice(fresh)
 
 
-def write_promo_comment(text_ai: dict, page: FacebookPage, post: Post, previous: list) -> str:
-    """A promo comment for `post` that does not repeat `previous`. Never raises."""
+def write_promo_comment(text_ai: dict, page: FacebookPage, post: Post, previous: list,
+                        db: Session | None = None) -> str:
+    """
+    A promo comment for `post` that does not repeat `previous`. Never raises.
+    With `db`, the other AI provider stands in when this one refuses the account.
+    """
     url = normalize_url(page.promo_url)
     language = page.content_language or DEFAULT_CONTENT_LANGUAGE
     system = SYSTEM_PROMPT.format(page_name=page.name or "this page", url=url, max_chars=MAX_PROMO_CHARS,
@@ -144,9 +148,11 @@ def write_promo_comment(text_ai: dict, page: FacebookPage, post: Post, previous:
     )
     if not text_ai.get("missing"):
         for temperature in (0.9, 1.1):
+            def ask(ai, temperature=temperature):
+                return complete_json(ai["provider"], ai["api_key"], ai["model"],
+                                     system, user, temperature, reasoning=ai.get("reasoning"))
             try:
-                raw = complete_json(text_ai["provider"], text_ai["api_key"], text_ai["model"],
-                                    system, user, temperature, reasoning=text_ai.get("reasoning"))
+                raw = call_with_fallback(db, "text", ask, primary=text_ai)[0] if db is not None else ask(text_ai)
                 data = json.loads(raw or "{}")
                 comment = str(data.get("comment") or "") if isinstance(data, dict) else ""
                 if len(URL_PATTERN.sub("", comment).strip()) >= 15 and not has_foreign_link(comment, url):
@@ -202,7 +208,7 @@ def process_page_promos(db: Session, page: FacebookPage, now: datetime | None = 
         if not _claim(db, post.id):
             continue
         db.refresh(post)
-        comment = write_promo_comment(text_ai, page, post, previous)
+        comment = write_promo_comment(text_ai, page, post, previous, db=db)
         res = comment_on_post(post.fb_post_id, page.access_token, comment)
         post.promo_comment = comment
         if res.get("success"):

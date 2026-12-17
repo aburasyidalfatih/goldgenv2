@@ -37,7 +37,16 @@ from core.utils import iso_utc, RedactSecretsFilter
 from core.maintenance import remove_generated_image, cleanup_orphan_images
 from core.gemini_client import test_gemini_key, generate_post_content, template_content
 from core.openai_client import test_openai_key
-from core.ai_provider import ai_backend, PROVIDER_LABELS
+from core.ai_provider import (
+    PROVIDER_LABELS,
+    ai_backend,
+    ai_outages,
+    call_with_fallback,
+    fallback_note,
+    merge_fallback_note,
+    OUTAGE_SETTING,
+    UNUSABLE_REASONS,
+)
 from core.imagen_client import generate_poster_image
 from core.fb_client import publish_photo_to_page, fetch_post_metrics, MetricsUnavailable, PostNotFound
 from core.feedback_loop import (
@@ -403,7 +412,9 @@ _VERIFIED_FIELDS = {
 }
 # Computed or internal: never written from the settings form.
 READ_ONLY_SETTING_KEYS = (set(VERIFIED_FP_KEY.values()) | {f"{p}_status" for p in VERIFIED_FP_KEY}
-                          | {"last_metrics_sync_at"})   # written by the nightly sync
+                          | {"last_metrics_sync_at"}   # written by the nightly sync
+                          # Written by the jobs; the form would send back a stale copy.
+                          | {"notify_state", OUTAGE_SETTING})
 
 def _verification_fingerprint(*values: str) -> str:
     return hashlib.sha256("".join(values).encode("utf-8")).hexdigest()
@@ -470,6 +481,7 @@ def save_settings(payload: Dict[str, Any], db: Session = Depends(get_db)):
 class TestGeminiRequest(BaseModel):
     api_key: str
     model_name: Optional[str] = DEFAULT_TEXT_MODEL
+    image_model: Optional[str] = None
 
 @app.post("/api/settings/test-gemini")
 def test_gemini_endpoint(req: TestGeminiRequest, db: Session = Depends(get_db)):
@@ -477,7 +489,7 @@ def test_gemini_endpoint(req: TestGeminiRequest, db: Session = Depends(get_db)):
     if not api_key:
         return {"success": False, "message": "Gemini API Key belum diisi."}
     model = req.model_name or DEFAULT_TEXT_MODEL
-    result = test_gemini_key(api_key, model)
+    result = test_gemini_key(api_key, model, req.image_model or get_setting(db, "gemini_image_model") or None)
     remember_verification(db, "gemini", result.get("success", False), api_key, model)
     return result
 
@@ -920,26 +932,32 @@ def generate_content_endpoint(req: GenerateRequest, db: Session = Depends(get_db
     img_path_sementara = None
     try:
         # 2. Generate Concept and Copy
-        content_plan = generate_post_content(
-            api_key=text_ai["api_key"],
-            topic_dict=topic_dict,
-            language=language,
-            model_name=text_ai["model"],
-            provider=text_ai["provider"],
-            reasoning=text_ai["reasoning"],
-        )
+        content_plan, text_used = call_with_fallback(
+            db, "text",
+            lambda ai: generate_post_content(
+                api_key=ai["api_key"],
+                topic_dict=topic_dict,
+                language=language,
+                model_name=ai["model"],
+                provider=ai["provider"],
+                reasoning=ai["reasoning"],
+            ),
+            primary=text_ai)
 
         # 3. Generate Poster Image
-        img_filename, img_path = generate_poster_image(
-            api_key=image_ai["api_key"],
-            prompt=content_plan["imagen_prompt"],
-            aspect_ratio=aspect_ratio,
-            model_name=image_ai["model"],
-            provider=image_ai["provider"],
-            quality=image_ai["quality"],
-            theme=page.color_theme if page else None,
-            watermark=page.name if page else None,
-        )
+        (img_filename, img_path), image_used = call_with_fallback(
+            db, "image",
+            lambda ai: generate_poster_image(
+                api_key=ai["api_key"],
+                prompt=content_plan["imagen_prompt"],
+                aspect_ratio=aspect_ratio,
+                model_name=ai["model"],
+                provider=ai["provider"],
+                quality=ai["quality"],
+                theme=page.color_theme if page else None,
+                watermark=page.name if page else None,
+            ),
+            primary=image_ai)
         img_path_sementara = img_path
 
         # 4. Save to Database as Draft/Ready
@@ -955,6 +973,7 @@ def generate_content_endpoint(req: GenerateRequest, db: Session = Depends(get_db
             caption=content_plan["caption"],
             status="ready",
             pick_reason=pick_reason,
+            ai_fallback=fallback_note(text_used, image_used),
             created_at=datetime.now(timezone.utc)
         )
         db.add(new_post)
@@ -977,7 +996,8 @@ def generate_content_endpoint(req: GenerateRequest, db: Session = Depends(get_db
                 "fb_post_url": None,
                 "created_at": iso_utc(new_post.created_at),
                 "published_at": None,
-                "metrics": None
+                "metrics": None,
+                "ai_fallback": new_post.ai_fallback,
             }
         }
     except Exception as e:
@@ -994,6 +1014,13 @@ def scheduler_status(db: Session = Depends(get_db)):
     names = {p.id: p.name for p in list_page_rows(db)}
     for entry in status.get("pages", []):
         entry["page_name"] = names.get(entry["page_id"], "—")
+    # AI providers refusing the account right now (dashboard banner).
+    status["ai_outage"] = [
+        {"provider": provider, "label": PROVIDER_LABELS.get(provider, provider),
+         "reason": UNUSABLE_REASONS.get(entry.get("reason"), "tidak bisa dipakai"),
+         "since": entry.get("since"), "message": entry.get("message"), "backup": entry.get("backup")}
+        for provider, entry in ai_outages(db).items()
+    ]
     return status
 
 class PublishRequest(BaseModel):
@@ -1129,23 +1156,27 @@ def regenerate_image_endpoint(post_id: int, db: Session = Depends(get_db)):
 
     try:
         old_image_path = post.image_path
-        new_filename, new_path = generate_poster_image(
-            api_key=image_ai["api_key"],
-            prompt=post.prompt_used,
-            aspect_ratio=aspect_ratio,
-            model_name=image_ai["model"],
-            provider=image_ai["provider"],
-            quality=image_ai["quality"],
-            theme=page.color_theme if page else None,
-            watermark=page.name if page else None,
-        )
+        (new_filename, new_path), image_used = call_with_fallback(
+            db, "image",
+            lambda ai: generate_poster_image(
+                api_key=ai["api_key"],
+                prompt=post.prompt_used,
+                aspect_ratio=aspect_ratio,
+                model_name=ai["model"],
+                provider=ai["provider"],
+                quality=ai["quality"],
+                theme=page.color_theme if page else None,
+                watermark=page.name if page else None,
+            ),
+            primary=image_ai)
         # Rendering takes a while: only swap the poster if the post was not
         # published in the meantime, or the DB would point at a different image
         # than the one Facebook shows (and that one would be deleted).
         swapped = (
             db.query(Post)
             .filter(Post.id == post_id, Post.status.in_(PUBLISHABLE_STATUSES))
-            .update({Post.image_filename: new_filename, Post.image_path: new_path},
+            .update({Post.image_filename: new_filename, Post.image_path: new_path,
+                     Post.ai_fallback: merge_fallback_note(post.ai_fallback, "image", image_used)},
                     synchronize_session=False)
         )
         if swapped != 1:
@@ -1195,14 +1226,17 @@ def regenerate_caption_endpoint(post_id: int, db: Session = Depends(get_db)):
     }
 
     try:
-        content = generate_post_content(
-            api_key=text_ai["api_key"],
-            topic_dict=topic_dict,
-            language=language,
-            model_name=text_ai["model"],
-            provider=text_ai["provider"],
-            reasoning=text_ai["reasoning"],
-        )
+        content, text_used = call_with_fallback(
+            db, "text",
+            lambda ai: generate_post_content(
+                api_key=ai["api_key"],
+                topic_dict=topic_dict,
+                language=language,
+                model_name=ai["model"],
+                provider=ai["provider"],
+                reasoning=ai["reasoning"],
+            ),
+            primary=text_ai)
     except Exception as e:
         logger.exception("Regenerate caption error")
         return {"success": False, "message": f"Gagal membuat ulang caption: {e}"}
@@ -1216,7 +1250,9 @@ def regenerate_caption_endpoint(post_id: int, db: Session = Depends(get_db)):
     swapped = (
         db.query(Post)
         .filter(Post.id == post_id, Post.status.in_(PUBLISHABLE_STATUSES))
-        .update({Post.caption: caption, Post.language: language}, synchronize_session=False)
+        .update({Post.caption: caption, Post.language: language,
+                 Post.ai_fallback: merge_fallback_note(post.ai_fallback, "text", text_used)},
+                synchronize_session=False)
     )
     if swapped != 1:
         db.rollback()
@@ -1322,6 +1358,7 @@ def serialize_post(p: Post, page_names: dict, full: bool = False, with_caption: 
         "fb_removed_at": iso_utc(p.fb_removed_at),
         "publish_retry_until": iso_utc(p.publish_retry_until),
         "pick_reason": p.pick_reason,
+        "ai_fallback": p.ai_fallback,
         "metrics": {
             "reactions": m.reactions if m else 0,
             "comments": m.comments if m else 0,
@@ -1521,10 +1558,13 @@ def regenerate_reply_endpoint(reply_id: int, db: Session = Depends(get_db)):
         return {"success": False, "message": "Foto di komentar ini sudah tidak bisa dimuat. "
                                              "Anda tetap bisa menulis balasan sendiri."}
     try:
-        decision = comment_reply.generate_comment_reply(
-            text_ai, page.name if page else "", (page.content_language if page else None) or DEFAULT_CONTENT_LANGUAGE,
-            row.post_message, row.commenter_name, row.comment_message,
-            comment_reply._recent_replies(db, row.page_id), photo=photo)
+        decision, _ = call_with_fallback(
+            db, "text",
+            lambda ai: comment_reply.generate_comment_reply(
+                ai, page.name if page else "", (page.content_language if page else None) or DEFAULT_CONTENT_LANGUAGE,
+                row.post_message, row.commenter_name, row.comment_message,
+                comment_reply._recent_replies(db, row.page_id), photo=photo),
+            primary=text_ai)
     except Exception as e:
         logger.exception("Reply regenerate error")
         return {"success": False, "message": f"Gagal menyusun balasan: {e}"}

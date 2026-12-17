@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from config import DEFAULT_TEXT_MODEL, DEFAULT_CONTENT_LANGUAGE
 from database.models import ContentTopic
-from core.ai_provider import complete_json
+from core.ai_provider import call_with_fallback, complete_json
 from core.feedback_loop import topic_reach_summary, window_performance
 from core.taxonomy import SEED_TOPICS
 
@@ -255,6 +255,21 @@ def validate_variant(raw_topic: dict) -> dict | None:
     }
 
 
+def fallback_generator(db: Session):
+    """
+    generate_topic_variants with the configured text backend, falling back to the
+    other provider when that one refuses the account (see call_with_fallback).
+    The key, model and provider passed to evolve_topics are replaced by the
+    backend that answers.
+    """
+    def generate(**kwargs):
+        return call_with_fallback(
+            db, "text",
+            lambda ai: generate_topic_variants(**{**kwargs, "api_key": ai["api_key"], "model_name": ai["model"],
+                                                  "provider": ai["provider"], "reasoning": ai["reasoning"]}))[0]
+    return generate
+
+
 def evolve_topics(
     db: Session,
     api_key: str,
@@ -263,7 +278,7 @@ def evolve_topics(
     max_new: int = 2,
     language: str = DEFAULT_CONTENT_LANGUAGE,
     page_id: int | None = None,
-    generator=generate_topic_variants,
+    generator=None,
     provider: str = "gemini",
     winner_ids: list | None = None,
     reasoning: str | None = None,
@@ -278,8 +293,11 @@ def evolve_topics(
     first id is the topic to vary, the rest are context. The focus rotation uses
     it to keep every one of its top winners stocked with fresh variants.
 
-    `generator` is injectable so the pipeline can be tested without the AI API.
+    `generator` is injectable so the pipeline can be tested without the AI API;
+    by default it is the configured text model, with the other provider as
+    fallback (fallback_generator).
     """
+    generator = generator or fallback_generator(db)
     if not api_key:
         return {"success": False, "message": "API Key model teks belum diisi."}
 

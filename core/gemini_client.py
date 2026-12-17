@@ -14,9 +14,11 @@ def get_gemini_client(api_key: str):
     return genai.Client(api_key=api_key,
                         http_options=types.HttpOptions(timeout=GEMINI_TEXT_TIMEOUT_MS))
 
-def test_gemini_key(api_key: str, model_name: str = DEFAULT_TEXT_MODEL) -> dict:
+def test_gemini_key(api_key: str, model_name: str = DEFAULT_TEXT_MODEL, image_model: str | None = None) -> dict:
     """
-    Validates Gemini API Key by sending a small ping request.
+    Validates Gemini API Key by sending a small ping request. With `image_model`,
+    also checks that the key can see that image model (metadata only, no tokens):
+    Gemini often stands in for OpenAI's posters when OpenAI refuses the account.
     """
     try:
         client = get_gemini_client(api_key)
@@ -25,9 +27,22 @@ def test_gemini_key(api_key: str, model_name: str = DEFAULT_TEXT_MODEL) -> dict:
             contents="Say 'OK' if you can read this.",
         )
         text = response.text or ""
+        message = f"Koneksi Gemini API berhasil! Model: {model_name}"
+        image_ok = None
+        if image_model:
+            try:
+                client.models.get(model=image_model)
+                image_ok = True
+                message += f" & {image_model}"
+            except Exception as e:
+                image_ok = False
+                logger.warning(f"Gemini image model check failed: {e}")
+                message += (f". Tetapi model gambar '{image_model}' tidak tersedia untuk kunci ini, "
+                            f"jadi poster tidak bisa dibuat dengan Gemini: {e}")
         return {
             "success": True,
-            "message": f"Koneksi Gemini API berhasil! Model: {model_name}",
+            "message": message,
+            "image_ok": image_ok,
             "response": text.strip()
         }
     except Exception as e:

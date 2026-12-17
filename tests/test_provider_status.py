@@ -4,7 +4,7 @@ import app as app_module
 
 def _fake_gemini(monkeypatch, ok=True):
     monkeypatch.setattr(app_module, "test_gemini_key",
-                        lambda key, model: {"success": ok, "message": "ok" if ok else "gagal"})
+                        lambda key, model, image_model=None: {"success": ok, "message": "ok" if ok else "gagal"})
 
 
 def test_status_terhubung_bertahan_setelah_reload(client, monkeypatch):

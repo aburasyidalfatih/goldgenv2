@@ -72,6 +72,7 @@ ADDED_COLUMNS = [
     ("comment_replies", "comment_image_url", "TEXT"),
     ("posts", "publish_retry_until", "DATETIME"),
     ("posts", "pick_reason", "VARCHAR(20)"),
+    ("posts", "ai_fallback", "VARCHAR(40)"),
 ]
 
 
