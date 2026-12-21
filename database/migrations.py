@@ -75,6 +75,7 @@ ADDED_COLUMNS = [
     ("posts", "ai_fallback", "VARCHAR(40)"),
     ("post_metrics", "earnings", "FLOAT"),
     ("post_metrics", "earnings_checked_at", "DATETIME"),
+    ("posts", "poster_layout", "VARCHAR(20)"),
 ]
 
 

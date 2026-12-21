@@ -777,6 +777,27 @@
                             </tbody>
                         </table>
                     </div>
+                    <div class="min-w-0" x-show="earnings?.by_layout?.length">
+                        <h4 class="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2"
+                            title="Sejak 29 Des 2026, 1 dari 4 postingan tiap Fanspage bertanya ke pembaca. Komentar bisa datang dari negara ber-CPM rendah, jadi nilai dari $/post.">Per format poster</h4>
+                        <table class="w-full text-xs">
+                            <thead class="text-slate-400">
+                                <tr><th class="text-left font-medium pb-1">Format</th><th class="text-right font-medium pb-1">Post</th>
+                                    <th class="text-right font-medium pb-1">$/post</th><th class="text-right font-medium pb-1">Komentar</th></tr>
+                            </thead>
+                            <tbody>
+                                <template x-for="f in earnings?.by_layout || []" :key="f.layout">
+                                    <tr class="border-t border-darkborder">
+                                        <td class="py-1 pr-2 text-slate-200" :title="`RPM ${fmtRpm(f.rpm)} · reach rata-rata ${f.avg_reach.toLocaleString('id-ID')}`"
+                                            x-text="({scene: 'Adegan', specimen: 'Katalog spesimen', question: 'Poster pertanyaan', poll: 'Jajak 1–4'})[f.layout] || f.layout"></td>
+                                        <td class="py-1 text-right text-slate-400" x-text="f.posts"></td>
+                                        <td class="py-1 text-right text-emerald-300" x-text="fmtUsd(f.per_post)"></td>
+                                        <td class="py-1 text-right text-slate-300" x-text="f.avg_comments.toLocaleString('id-ID')"></td>
+                                    </tr>
+                                </template>
+                            </tbody>
+                        </table>
+                    </div>
                     <div class="min-w-0" x-show="earnings?.by_hour?.length">
                         <h4 class="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2">Per jam tayang (30 hari)</h4>
                         <table class="w-full text-xs">
@@ -1062,6 +1083,11 @@
                                         <template x-if="p.pick_reason === 'trial'">
                                             <span class="block mt-1 px-2 py-0.5 rounded text-xs font-semibold border bg-blue-500/10 text-blue-300 border-blue-500/30"
                                                   title="Topik yang menang di Fanspage lain, sedang dicoba di sini">Uji silang</span>
+                                        </template>
+                                        <template x-if="p.poster_layout === 'question' || p.poster_layout === 'poll'">
+                                            <span class="block mt-1 px-2 py-0.5 rounded text-xs font-semibold border bg-blue-500/10 text-blue-300 border-blue-500/30"
+                                                  title="Format bertanya ke pembaca (1 dari 4 postingan sejak 29 Des 2026); hasilnya dibandingkan di kartu Penghasilan"
+                                                  x-text="p.poster_layout === 'poll' ? 'Jajak 1–4' : 'Poster pertanyaan'"></span>
                                         </template>
                                         <template x-if="p.ai_fallback">
                                             <span class="block mt-1 px-2 py-0.5 rounded text-xs font-semibold border bg-amber-500/10 text-amber-300 border-amber-500/30"

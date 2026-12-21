@@ -45,6 +45,7 @@ from core.promo_comment import process_page_promos
 from core.instagram import process_page_instagram
 from core.threads import process_page_threads
 from core.gemini_client import generate_post_content
+from core.post_format import choose_format
 from core.imagen_client import generate_poster_image
 from core.fb_client import publish_photo_to_page
 from core.pages import apply_profile, verify_page_credentials
@@ -177,11 +178,13 @@ def auto_generate_and_post_job(page_row_id: int, retry_until: datetime | None = 
         final_attempt = (retry_until is not None
                          and datetime.now(timezone.utc) + timedelta(minutes=RETRY_INTERVAL_MINUTES) > retry_until)
 
-        # 2. Generate copy & prompt
+        # 2. Generate copy & prompt, in the format this page's turn calls for
+        post_format = choose_format(db, page.id, topic_dict)
         content, text_used = call_with_fallback(
             db, "text",
             lambda ai: generate_post_content(ai["api_key"], topic_dict, language=lang, model_name=ai["model"],
-                                             provider=ai["provider"], reasoning=ai["reasoning"]),
+                                             provider=ai["provider"], reasoning=ai["reasoning"],
+                                             layout=post_format["layout"], engagement=post_format["engagement"]),
             primary=text_ai, final_attempt=final_attempt)
 
         # 3. Render the poster
@@ -217,6 +220,7 @@ def auto_generate_and_post_job(page_row_id: int, retry_until: datetime | None = 
             status="publishing",
             pick_reason=pick_reason,
             ai_fallback=fallback_note(text_used, image_used),
+            poster_layout=content.get("poster_layout") or post_format["layout"],
         )
         db.add(post)
         mark_topic_used(db, topic, page.id)

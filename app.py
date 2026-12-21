@@ -36,6 +36,7 @@ from core.taxonomy import seed_base_curriculum
 from core.utils import iso_utc, RedactSecretsFilter
 from core.maintenance import remove_generated_image, cleanup_orphan_images
 from core.gemini_client import test_gemini_key, generate_post_content, template_content
+from core.post_format import choose_format, engagement_rules_active
 from core.openai_client import test_openai_key
 from core.ai_provider import (
     PROVIDER_LABELS,
@@ -953,7 +954,8 @@ def generate_content_endpoint(req: GenerateRequest, db: Session = Depends(get_db
 
     img_path_sementara = None
     try:
-        # 2. Generate Concept and Copy
+        # 2. Generate Concept and Copy, in the format this page's turn calls for
+        post_format = choose_format(db, page.id if page else None, topic_dict)
         content_plan, text_used = call_with_fallback(
             db, "text",
             lambda ai: generate_post_content(
@@ -963,6 +965,8 @@ def generate_content_endpoint(req: GenerateRequest, db: Session = Depends(get_db
                 model_name=ai["model"],
                 provider=ai["provider"],
                 reasoning=ai["reasoning"],
+                layout=post_format["layout"],
+                engagement=post_format["engagement"],
             ),
             primary=text_ai)
 
@@ -996,6 +1000,7 @@ def generate_content_endpoint(req: GenerateRequest, db: Session = Depends(get_db
             status="ready",
             pick_reason=pick_reason,
             ai_fallback=fallback_note(text_used, image_used),
+            poster_layout=content_plan.get("poster_layout") or post_format["layout"],
             created_at=datetime.now(timezone.utc)
         )
         db.add(new_post)
@@ -1020,6 +1025,7 @@ def generate_content_endpoint(req: GenerateRequest, db: Session = Depends(get_db
                 "published_at": None,
                 "metrics": None,
                 "ai_fallback": new_post.ai_fallback,
+                "poster_layout": new_post.poster_layout,
             }
         }
     except Exception as e:
@@ -1247,6 +1253,8 @@ def regenerate_caption_endpoint(post_id: int, db: Session = Depends(get_db)):
         "visual_blueprint": post.prompt_used or (topic.visual_blueprint if topic else ""),
     }
 
+    # The new caption keeps the closing that fits the poster already made: a
+    # question or poll poster stays one, under the rules of the day it was made.
     try:
         content, text_used = call_with_fallback(
             db, "text",
@@ -1257,6 +1265,8 @@ def regenerate_caption_endpoint(post_id: int, db: Session = Depends(get_db)):
                 model_name=ai["model"],
                 provider=ai["provider"],
                 reasoning=ai["reasoning"],
+                layout=post.poster_layout,
+                engagement=engagement_rules_active(post.created_at),
             ),
             primary=text_ai)
     except Exception as e:
@@ -1381,6 +1391,7 @@ def serialize_post(p: Post, page_names: dict, full: bool = False, with_caption: 
         "publish_retry_until": iso_utc(p.publish_retry_until),
         "pick_reason": p.pick_reason,
         "ai_fallback": p.ai_fallback,
+        "poster_layout": p.poster_layout,
         "metrics": {
             "reactions": m.reactions if m else 0,
             "comments": m.comments if m else 0,

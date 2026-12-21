@@ -36,6 +36,15 @@ Aplikasi cerdas untuk memproduksi konten edukasi visual (poster infografis geolo
      * **Caption**: satu paragraf pendek (±250–450 karakter) dengan pembuka tegas maksimal 12 kata, alasan fisika/geologi yang sederhana, dan satu tips lapangan, lalu baris berisi 3–5 hashtag. Tanpa poin-poin, cerita orang pertama, CTA "save this", atau disclaimer bertumpuk. Di laporan itu, caption panjang yang dipecah banyak paragraf justru paling sepi.
      * **Poster**: satu adegan cutaway 3D yang dramatis dengan emas terlihat jelas, judul 2–5 kata, maksimal 6 label pendek, opsional satu strip foto kecil. Tanpa paragraf teks, daftar tips bernomor, atau kotak disclaimer.
      * **Topik identifikasi batu & mineral** (kategori Geology/Minerals yang judulnya tentang batu, mis. pirit, kuarsa, gossan, black sand) memakai **katalog spesimen**: 4–6 foto spesimen realistis berdampingan, masing-masing dengan nama dan satu ciri pembeda, dan caption-nya ditutup ajakan mengirim foto batu temuan pembaca. Format ini yang memancing penambang memamerkan koleksinya di komentar. Topik sungai, alat, strategi, dan aturan tetap memakai adegan cutaway.
+     * **Format bertanya ke pembaca (aktif 29 Des 2026 00:00 WIB)**: dasarnya riset pesaing 21 Des 2026. Di profil geologi emas bercentang biru dengan audiens mirip kita, poster pertanyaan sederhana mendapat 33 komentar/21 share dan jajak 4 pilihan 12/9, sedangkan papan info padat 6 bagian hanya 1–9 komentar.
+       * **1 dari 4 postingan tiap Fanspage** bertanya ke pembaca: setelah tiga postingan biasa, postingan berikutnya memakai **poster pertanyaan** (topik adegan) atau **jajak 1–4** (topik spesimen).
+         * Poster pertanyaan: judulnya pertanyaan 3–8 kata, satu adegan dengan tepat 3 label dan satu lingkaran zoom, ditutup banner pertanyaan kedua.
+         * Jajak: 4 spesimen dalam grid 2×2 dengan lencana nomor dan alat skala. Pertanyaannya soal temuan atau pilihan pembaca, bukan kuis.
+         * Caption menutup dengan pertanyaan poster atau meminta jawaban nomor 1–4.
+       * **Semua caption topik adegan ditutup satu pertanyaan pilihan** yang bisa dijawab satu-dua kata. Sebelumnya opsional, dan hanya 15–31% caption 14 hari terakhir berakhir dengan pertanyaan.
+       * **Katalog spesimen diberi palu geologi, penggaris, atau koin** sebagai skala. Ini menjawab komentar "AI trash" dan "SG tanpa timbangan".
+       * **Mengapa baru 29 Des**: menunggu tes frekuensi posting (TVR & MF 6×/hari, dibandingkan 22–28 Des) selesai supaya hasilnya tidak tercampur. Pengaturnya `QUESTION_FORMAT_START` dan `QUESTION_EVERY` di `core/post_format.py`.
+       * **Pencatatan dan penilaian**: format tiap postingan disimpan di `posts.poster_layout` (`scene`, `specimen`, `question`, `poll`). Riwayat memberi lencana *Poster pertanyaan* / *Jajak 1–4*, dan kartu Penghasilan menampilkan $/post dan rata-rata komentar per format. Nilai dari $/post, karena komentar bisa datang dari negara ber-CPM rendah. Membuat ulang caption mempertahankan format posternya.
    * *Progress pipeline* dengan penghitung waktu berjalan dan nama model yang benar-benar dipakai.
    * Preview menyerupai feed Facebook asli: caption terpotong 3 baris dengan "Lihat selengkapnya", poster tampil penuh sesuai rasio.
    * Editor caption & judul poster, penghitung karakter, dan tombol salin caption.
@@ -180,6 +189,7 @@ Suite ini berjalan di database dan folder gambar sementara — `data/autoposter.
 | `test_stok_dan_ulangan.py` | Stok variasi tanpa menunggu topik baru terukur, stok cadangan #4–#6, tanpa judul kembar di halaman yang sama dalam 72 jam |
 | `test_topik_komentar.py` | Empat topik dasar dari komentar audiens: terpasang di database yang berjalan, jenis poster, isi yang menjawab komentar, coil digambar rendah, tidak tertahan batas jaringan topik detektor |
 | `test_penghasilan.py` | Penghasilan per postingan: pembacaan dalam dolar, 7 hari pertama + backfill bertahap, berhenti di batas kuota, dasar penilaian reach/penghasilan per halaman, kartu Analitik, migrasi kolom |
+| `test_poster_pertanyaan.py` | Format bertanya ke pembaca: mulai 29 Des 2026 WIB, giliran 1 dari 4 per halaman, poster pertanyaan vs jajak, caption ditutup pertanyaan, alat skala spesimen, format dicatat dan dipertahankan saat caption dibuat ulang, penghasilan & komentar per format, migrasi kolom |
 | `test_scheduler.py` | Jadwal per halaman, gerbang token, parsing jam, job autopilot |
 | `test_metrics_and_api.py` | Batas sinkronisasi metrik, kebocoran rahasia, penanda UTC |
 | `test_migrations.py` | Upgrade database lama tanpa kehilangan data |

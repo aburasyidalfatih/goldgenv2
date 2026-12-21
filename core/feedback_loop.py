@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from database.models import AppSetting, ContentTopic, FacebookPage, Post, PostMetric, PageTopicWeight
 from core.fb_client import fetch_post_earnings, fetch_post_metrics, page_posts_readable, PostNotFound
 from core.taxonomy import SEED_TOPICS
+from core.post_format import LAYOUTS as POSTER_LAYOUTS
 from config import SCHEDULER_TIMEZONE
 
 logger = logging.getLogger(__name__)
@@ -753,13 +754,17 @@ def earnings_overview(db: Session, page_id: int | None = None, now: datetime | N
     - `by_hour`: the last 30 days' posts with final earnings, by local publish hour,
       so each posting slot shows what it earns, not only what it reaches;
     - `by_family`: current-style subjects by earnings per post (final earnings);
+    - `by_layout`: earnings and comments per poster format (core.post_format), for
+      posts whose format was recorded, so the question formats are judged by money
+      and not only by the comments they draw;
     - per page: `readiness`, the basis chosen in Settings and the one in use, and
       the top three winners ranked by reach and by earnings side by side.
     """
     now = now or datetime.now(timezone.utc).replace(tzinfo=None)
     final_before = now - timedelta(hours=EARNINGS_MATURE_HOURS)
     query = (db.query(Post.published_at, Post.topic_id, ContentTopic.base_topic_id,
-                      PostMetric.earnings, PostMetric.impressions, PostMetric.reach)
+                      PostMetric.earnings, PostMetric.impressions, PostMetric.reach,
+                      Post.poster_layout, PostMetric.comments)
                .join(PostMetric, PostMetric.post_id == Post.id)
                .join(ContentTopic, ContentTopic.id == Post.topic_id)
                .filter(Post.status == "published", Post.published_at.isnot(None),
@@ -767,8 +772,9 @@ def earnings_overview(db: Session, page_id: int | None = None, now: datetime | N
                        PostMetric.earnings_checked_at.isnot(None), PostMetric.earnings.isnot(None)))
     if page_id is not None:
         query = query.filter(Post.page_id == page_id)
+    raw = query.all()
     rows = [(_as_naive_utc(published), topic_id, base_id, earnings or 0.0, views or 0, reach or 0)
-            for published, topic_id, base_id, earnings, views, reach in query.all()]
+            for published, topic_id, base_id, earnings, views, reach, _, _ in raw]
 
     totals = {}
     for days in (7, 30):
@@ -808,8 +814,24 @@ def earnings_overview(db: Session, page_id: int | None = None, now: datetime | N
          for key, (n, earned, views, reach) in families.items() if n >= 2),
         key=lambda f: f["per_post"], reverse=True)[:8]
 
+    formats = {}
+    for published, _, _, earned, views, reach, layout, comments in raw:
+        if not layout or _as_naive_utc(published) > final_before:
+            continue
+        entry = formats.setdefault(layout, [0, 0.0, 0, 0, 0])
+        entry[0] += 1
+        entry[1] += earned or 0.0
+        entry[2] += views or 0
+        entry[3] += reach or 0
+        entry[4] += comments or 0
+    order = {layout: i for i, layout in enumerate(POSTER_LAYOUTS)}
+    by_layout = [{"layout": layout, "posts": n, "per_post": round(earned / n, 3), "rpm": _rpm(earned, views),
+                  "avg_reach": round(reach / n), "avg_comments": round(comments / n, 1)}
+                 for layout, (n, earned, views, reach, comments)
+                 in sorted(formats.items(), key=lambda item: order.get(item[0], len(order)))]
+
     result = {"page_id": page_id, "totals": totals, "by_hour": by_hour, "by_family": by_family,
-              "chosen_basis": chosen_scoring_basis(db)}
+              "by_layout": by_layout, "chosen_basis": chosen_scoring_basis(db)}
     if page_id is not None:
         readiness = earnings_readiness(db, page_id)
         result["readiness"] = {**readiness, "min_posts": EARNINGS_MIN_POSTS}

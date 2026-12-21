@@ -241,7 +241,8 @@ def fake_gemini(monkeypatch):
 
     def generate_content(api_key, topic_dict, language="id", model_name="", provider="gemini", **kwargs):
         state["calls"].append({"topic": topic_dict["title"], "language": language,
-                               "provider": provider, "api_key": api_key, "model": model_name})
+                               "provider": provider, "api_key": api_key, "model": model_name,
+                               "layout": kwargs.get("layout"), "engagement": kwargs.get("engagement")})
         # Unique per call: two generations can pick the same topic, and tests that
         # compare captions must not collide by chance.
         n = len(state["calls"])

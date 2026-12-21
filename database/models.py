@@ -179,6 +179,9 @@ class Post(Base):
     # credit, key rejected, or a slot's last try): "<provider>:text", ":image",
     # or ":text+image". Lets the reach of such posts be compared later.
     ai_fallback = Column(String(40), nullable=True)
+    # Poster format the content was written for: 'scene', 'specimen', 'question' or
+    # 'poll' (core.post_format); None for posts made before formats were recorded.
+    poster_layout = Column(String(20), nullable=True)
 
     # First-comment promotion: None (not yet) | 'posting' | 'posted' | 'failed'
     promo_status = Column(String(20), nullable=True)
