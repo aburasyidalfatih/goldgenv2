@@ -435,6 +435,48 @@ SEED_TOPICS = [
         "core_concept": "Thick moss, grass roots and tree roots growing on rocks and banks inside the high-water line work like a natural carpet sluice. Every flood pushes fine gold through them, and the fibers hold it while the light sand washes away. Peel the moss off, rinse it hard into a bucket, then pan what settles. The best mats grow where flood water ran over them and slowed, and they can pay even where the gravel nearby looks poor.",
         "visual_blueprint": "Vintage field guide poster titled 'MOSS GOLD'. Cutaway of a forest creek at low water with a dashed 'HIGH-WATER LINE' on the banks. Green moss mats on boulders and a root-laced bank with fine gold flakes caught deep in the fibers, magnified in one circle. Labels: 'MOSS ON BOULDERS', 'ROOT MAT', 'FLOOD LINE', 'SLOW WATER'. Bottom panels: Peel the Moss, Rinse in Bucket, Pan the Fines, Gold in Pan. Aged parchment.",
         "weight": 1.0
+    },
+    # ------------------------------------------------------------------
+    # December 2026, from our own audience's comments (700 comments, 3 Oct to
+    # 21 Dec). 44% were photos of rocks people found, asking what they are, and
+    # meteorite posts drew by far the most comments and shares, with follow-up
+    # questions about labs, buyers and ownership. Under detector posts people
+    # mostly asked what "the machine" costs, some for diamonds or "99% gold"
+    # scanners, and experienced detectorists objected to coils drawn swinging high
+    # above the ground. The two detector topics are families of their own, so the
+    # detector's network cap does not hold them.
+    # ------------------------------------------------------------------
+    {
+        "category": "Minerals",
+        "topic_key": "rock_id_home_kit",
+        "title": "The $10 Rock ID Kit: Magnet, Streak Tile, Nail and Loupe",
+        "core_concept": "Four cheap tools sort most of the rocks people pick up. A magnet grabs magnetite and most meteorites but never gold. Rubbed on the unglazed back of a tile, gold leaves a golden-yellow streak, pyrite a greenish-black one, hematite red-brown and magnetite black. A steel nail dents and cuts gold like soft lead, while pyrite and quartz shrug it off, and quartz even scratches glass. Under a 10x loupe, mica peels into thin sheets and real gold keeps its warm yellow in the shade.",
+        "visual_blueprint": "Vintage specimen poster titled 'THE $10 ROCK ID KIT'. Six specimens in two rows, each with its test result: 'GOLD: Yellow Streak, Dents Under Nail', 'PYRITE: Greenish-Black Streak', 'MAGNETITE: Grabs the Magnet', 'HEMATITE: Red-Brown Streak', 'QUARTZ: Scratches Glass', 'MICA: Peels in Thin Sheets'. The four tools lie beside them: a magnet, an unglazed tile with colored streaks, a steel nail and a 10x loupe. Aged parchment.",
+        "weight": 1.0
+    },
+    {
+        "category": "Minerals",
+        "topic_key": "meteorite_confirm_ownership",
+        "title": "Think You Found a Meteorite? The Nickel Test, the Lab and Who Owns It",
+        "core_concept": "A rock that passes the magnet and streak checks is still only a suspect. Grind a small window on one corner: most meteorites show bright metal flecks, and many stony ones show tiny round grains called chondrules. A drop of nickel test solution on the metal turns pink, because meteorite metal carries nickel that magnetite and most slag lack. Only a lab can confirm it, often keeping a small piece as a reference. In the U.S. a meteorite usually belongs to whoever owns the land it lies on, national parks ban collecting, and some countries treat every meteorite as state property.",
+        "visual_blueprint": "Vintage specimen poster titled 'IS IT A METEORITE?'. Four large specimens in one row showing the checks in order: 'FUSION CRUST: Thin Black Skin', 'GROUND WINDOW: Bright Metal Flecks', 'CHONDRULES: Tiny Round Grains', 'NICKEL TEST: Drop Turns Pink'. A small magnified circle on the metal flecks. A sample bag with a lab tag beside them, labeled 'LAB CONFIRMS'. Aged parchment.",
+        "weight": 1.0
+    },
+    {
+        "category": "Equipment",
+        "topic_key": "gold_scanner_myths",
+        "title": "Gold Scanners & Long-Range Locators: What No Detector Can Do",
+        "core_concept": "No detector can find gold from across a field. A real metal detector senses metal only inside the field of its search coil: a small nugget a few inches down, a large one a foot or two. Long-range locators and gold scanners that claim to point at gold dozens of yards away or show a '99% gold' reading have no proven working principle and do no better than chance in controlled tests. No metal detector finds diamonds or gemstones, because they are not metal. Genuine nugget detectors cost from a few hundred to several thousand dollars.",
+        "visual_blueprint": "Vintage field guide poster titled 'GOLD SCANNERS: MYTH VS. REALITY'. Cross-section of desert ground: a prospector sweeps a real gold detector with the coil skimming level just above the soil, its detection field reaching a nugget a few inches down. Far across the valley, a gold vein deep in a distant hill sits well outside any signal, marked 'NO DEVICE HEARS THIS'. Labels: 'REAL RANGE: INCHES TO 2 FEET', 'METAL ONLY', 'COIL LOW AND LEVEL'. Bottom panels: 'Long-Range Locator: Myth', '99% Gold Screen: Myth', 'Diamond: Not Metal', 'Real Detector'. Aged parchment.",
+        "weight": 1.0
+    },
+    {
+        "category": "Equipment",
+        "topic_key": "coil_control_low_slow",
+        "title": "Low, Level and Slow: The Swing That Finds Small Gold",
+        "core_concept": "Most small nuggets are missed because of the swing, not the detector. Keep the coil level and skimming just above the ground through the whole sweep; lifting it at the ends like a pendulum loses depth and stirs up ground noise, and every inch of air under the coil costs depth that small gold cannot spare. Swing slowly, about a second from side to side, step forward half a coil width so each pass overlaps the last, and clear loose brush and rocks so the coil can stay low. Faint, short signals deserve a dig, because that is how small gold sounds.",
+        "visual_blueprint": "Vintage field guide poster titled 'LOW, LEVEL AND SLOW'. A prospector in a dry desert gully sweeps a gold detector with the coil level and skimming just above the ground, a small gold nugget glowing a few inches below inside the detection field. Overhead inset of the sweep path with overlapping arcs. Labels: 'COIL LEVEL', 'SKIM THE GROUND', '1 SECOND PER PASS', 'OVERLAP HALF A COIL', 'DIG FAINT SIGNALS'. Bottom panels: 'Pendulum Swing: Lost Depth', 'Level Swing: Full Depth', 'Clear the Brush', 'Small Gold Found'. Aged parchment.",
+        "weight": 1.0
     }
 ]
 

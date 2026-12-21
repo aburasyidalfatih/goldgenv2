@@ -74,6 +74,7 @@ SPECIMEN_KEYS = {
     "raw_gold_sizes", "mica_vs_gold", "your_first_flake", "mariposite_mother_lode", "carlin_invisible_gold",
     "volcanic_banded_quartz", "banded_iron_formation_gold", "arsenopyrite_gold_sulfide", "test_a_promising_rock",
     "gold_pathfinder_minerals", "nugget_shapes_source", "meteorite_or_meteorwrong",
+    "rock_id_home_kit", "meteorite_confirm_ownership",
 }
 
 
