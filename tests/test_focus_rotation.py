@@ -264,10 +264,13 @@ def test_stok_variasi_untuk_setiap_pemenang_rotasi(client, make_page, make_post,
     pertama, kedua, ketiga = _three_winners(page["id"], make_post, finish_test_phase, topics)
     optimize_topic_weights(db, 7, page["id"])
 
+    cadangan = [w["leader"].title for w in focus_winners(db, page["id"], limit=feedback.FOCUS_FALLBACK_SIZE)[3:]]
+
     created = scheduler_module.stock_focus_variants(db)
 
-    assert stub_evolution == [pertama.title, kedua.title, ketiga.title]
-    assert len(created[page["id"]]) == 3
+    # Tiga besar lebih dulu, lalu cadangan #4..#6.
+    assert stub_evolution == [pertama.title, kedua.title, ketiga.title] + cadangan
+    assert len(created[page["id"]]) == feedback.FOCUS_FALLBACK_SIZE
     for winner in focus_winners(db, page["id"]):
         variants = winner["fresh_variants"]
         assert len(variants) == 1
@@ -312,16 +315,17 @@ def test_postingan_gagal_tidak_dihitung_sudah_diuji(client, make_page, make_post
     assert topics[4].id not in {t.id for t in phase["untested"]}
 
 
-def test_variasi_menunggu_metrik_lalu_tidak_tertahan_selamanya(client, make_page, make_post,
-                                                              finish_test_phase, topics, db):
+def test_metrik_tertunda_tidak_menahan_variasi_dan_tidak_dihitung_selamanya(client, make_page, make_post,
+                                                                          finish_test_phase, topics, db):
     page = make_page("111")
     finish_test_phase(page["id"], reach=1000, skip={topics[2].id})
     baru = make_post(page["id"], topics[2], days_ago=1, reach=500)     # belum 48 jam
 
+    # Rotasi sudah memakai pemenang yang terukur, jadi stok variasinya ikut diisi.
     fase = learning_phase(db, page["id"])
-    assert (fase["phase"], fase["pending"], fase["ready_for_variants"]) == ("focus", 1, False)
+    assert (fase["phase"], fase["pending"], fase["ready_for_variants"]) == ("focus", 1, True)
 
-    # Seminggu lebih tanpa metrik (Insights tidak tersedia): tidak lagi menahan.
+    # Seminggu lebih tanpa metrik (Insights tidak tersedia): tidak lagi dihitung menunggu.
     from datetime import datetime, timedelta, timezone
     db.delete(baru.metrics[0])
     baru.published_at = (datetime.now(timezone.utc) - timedelta(days=9)).replace(tzinfo=None)

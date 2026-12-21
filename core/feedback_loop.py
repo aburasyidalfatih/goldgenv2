@@ -69,8 +69,16 @@ TRIAL_MIN_POSTS = 3       # mature posts behind that result on the source page
 # rotation, trials and exploration use another subject until it frees up.
 NETWORK_FAMILY_CAP = 2
 NETWORK_WINDOW_HOURS = 24
-# Winners #4..#6 stand in when the page's whole top 3 is held.
+# Winners #4..#6 stand in when the page's whole top 3 is held. The nightly stocking
+# keeps them supplied with variants too, or a stand-in could only repeat its leader.
 FOCUS_FALLBACK_SIZE = 6
+# A title the page itself posted less than this long ago is not posted on it again
+# while the rotation has anything else: a fresh variant, another winner, or even a
+# family held by the network cap. In December 2026 the cap left stand-ins with no
+# variant, and one page posted the same poster twice within five hours. Repeats
+# reached as much as first posts did, but the same poster again within days looks
+# automated to the page's followers. Older repeats stay allowed.
+REPEAT_MIN_HOURS = 72
 
 # How far back the nightly metric refresh reaches. Older posts keep the numbers
 # already recorded; their reach barely moves after a month anyway.
@@ -216,8 +224,11 @@ def learning_phase(db: Session, page_id: int) -> dict:
 
     `measured`: base topics with a published post old enough to judge, with metrics.
     `pending`: base topics published but still waiting for judgeable metrics (and
-    not yet given up on). `ready_for_variants` is the moment the winners are known:
-    focus phase, nothing pending, at least one topic measured.
+    not yet given up on). `ready_for_variants`: focus phase and at least one topic
+    measured. The rotation already serves the winners known so far while the last
+    tests mature, so their variants are stocked meanwhile. Waiting for every pending
+    topic (as until December 2026) left the rotation without variants for two nights
+    after each batch of new base topics, and it reposted its leaders instead.
     """
     bases = (db.query(ContentTopic)
                .filter(ContentTopic.source == "seed", ContentTopic.is_active.isnot(False))
@@ -248,7 +259,7 @@ def learning_phase(db: Session, page_id: int) -> dict:
         "tested": len(bases) - len(untested),
         "measured": measured_count,
         "pending": pending_count,
-        "ready_for_variants": phase == "focus" and pending_count == 0 and measured_count > 0,
+        "ready_for_variants": phase == "focus" and measured_count > 0,
         "untested": untested,
     }
 
@@ -730,19 +741,50 @@ def held_until(load: dict, key: int) -> datetime | None:
     return times[len(times) - NETWORK_FAMILY_CAP] + timedelta(hours=NETWORK_WINDOW_HOURS)
 
 
-def _rotate_focus(db: Session, page_id: int, winners: list, held: dict | None = None) -> dict:
+def _recent_repeats(db: Session, page_id: int, winners: list, now: datetime | None = None) -> dict:
+    """
+    Winner family -> until when (naive UTC) its only option on this page would repeat
+    a title the page posted less than REPEAT_MIN_HOURS ago: no fresh variant left,
+    and its leader went out on this page within that time.
+    """
+    stale = {w["leader"].id: w["key"] for w in winners if not w["fresh_variants"]}
+    if not stale:
+        return {}
+    now = now or datetime.now(timezone.utc).replace(tzinfo=None)
+    when = func.coalesce(Post.published_at, Post.created_at)
+    rows = (db.query(Post.topic_id, when)
+              .filter(Post.page_id == page_id, Post.topic_id.in_(list(stale)),
+                      Post.status.in_(("publishing", "published")),
+                      when >= now - timedelta(hours=REPEAT_MIN_HOURS))
+              .all())
+    last = {}
+    for topic_id, at in rows:
+        at = _as_naive_utc(at)
+        last[topic_id] = max(last.get(topic_id, at), at)
+    return {stale[tid]: at + timedelta(hours=REPEAT_MIN_HOURS) for tid, at in last.items()}
+
+
+def _rotate_focus(db: Session, page_id: int, winners: list, held: dict | None = None,
+                  repeats: dict | None = None) -> dict:
     """
     Next winner family in the rotation #1 -> #2 -> #3 -> #1. When the #1 family
     changes (a new winner emerged), the rotation restarts at the new #1. The
     position is stored on the page and committed with the post that uses it.
 
-    `winners` may run past the top 3 (fallbacks). A winner in `held` (family ->
-    held until) is skipped for the next one in rotation order, and the rotation
-    continues from the one used, so the held winner comes back on its next turn.
-    When the whole top 3 is held, the best free fallback stands in; when every
-    winner is held, the one that frees up first is used anyway.
+    `winners` may run past the top 3 (fallbacks). A winner is skipped when it is in
+    `held` (family -> held by the network cap until) or in `repeats` (family -> its
+    only option would repeat a title this page posted less than REPEAT_MIN_HOURS
+    ago, until then). The next one in rotation order is used and the rotation
+    continues from it, so a skipped winner comes back on its next turn. When the
+    whole top 3 is skipped, the best free fallback stands in. When every winner is
+    skipped, a held one that repeats no recent title goes out anyway (the one that
+    frees up first, top 3 before fallbacks): exceeding the cap once beats the same
+    poster again. Only when every winner would repeat a recent title is the one
+    that frees up first repeated.
     """
     held = held or {}
+    repeats = repeats or {}
+    blocked = held.keys() | repeats.keys()
     rotation = winners[:FOCUS_ROTATION_SIZE]
     page = db.query(FacebookPage).filter(FacebookPage.id == page_id).first()
     leader_key = rotation[0]["key"]
@@ -751,16 +793,21 @@ def _rotate_focus(db: Session, page_id: int, winners: list, held: dict | None = 
         page.focus_cursor = 0
     slot = (page.focus_cursor or 0) % len(rotation)
     order = [(slot + i) % len(rotation) for i in range(len(rotation))]
-    free = next((i for i in order if rotation[i]["key"] not in held), None)
+    free = next((i for i in order if rotation[i]["key"] not in blocked), None)
     if free is not None:
         page.focus_cursor = free + 1
         return {"slot": free, "skipped": [rotation[i] for i in order[:order.index(free)]], **rotation[free]}
     page.focus_cursor = slot + 1
-    fallback = next((w for w in winners[FOCUS_ROTATION_SIZE:] if w["key"] not in held), None)
+    fallback = next((w for w in winners[FOCUS_ROTATION_SIZE:] if w["key"] not in blocked), None)
     if fallback is not None:
         return {"slot": winners.index(fallback), "skipped": rotation, **fallback}
-    first_free = min(range(len(rotation)), key=lambda i: held[rotation[i]["key"]])
-    return {"slot": first_free, "skipped": [], **rotation[first_free]}
+    for group in (rotation, winners[FOCUS_ROTATION_SIZE:]):
+        no_repeat = [w for w in group if w["key"] not in repeats]
+        if no_repeat:
+            chosen = min(no_repeat, key=lambda w: held[w["key"]])
+            return {"slot": winners.index(chosen), "skipped": [], **chosen}
+    chosen = min(rotation, key=lambda w: max(t for t in (held.get(w["key"]), repeats[w["key"]]) if t))
+    return {"slot": winners.index(chosen), "skipped": [], **chosen}
 
 
 def _current_style_usage(db: Session, page_id: int) -> tuple[dict, set]:
@@ -856,7 +903,9 @@ def pick_next_topic(db: Session, page_id: int | None = None) -> tuple[ContentTop
       in taste).
     - The rest rotate over the page's top reach winners, #1 -> #2 -> #3 -> #1, each
       time using a fresh AI variant of that winner (about 90% the same subject) and
-      repeating the winner itself only when its variants run out.
+      repeating the winner itself only when its variants run out. A winner whose
+      repeat this page posted less than REPEAT_MIN_HOURS ago is skipped like a held
+      one (see _rotate_focus).
 
     When `page_id` is given everything uses that page's own weights and history,
     so two Fanspages do not converge on identical content; a trial only borrows
@@ -932,11 +981,20 @@ def pick_next_topic(db: Session, page_id: int | None = None) -> tuple[ContentTop
 
     if page_id is not None:
         winners = focus_winners(db, page_id, topics, weights_by_topic, limit=FOCUS_FALLBACK_SIZE)
-        winner = _rotate_focus(db, page_id, winners, held)
+        repeats = _recent_repeats(db, page_id, winners)
+        winner = _rotate_focus(db, page_id, winners, held, repeats)
         selected = winner["fresh_variants"][0] if winner["fresh_variants"] else winner["leader"]
         for skipped in winner["skipped"]:
-            logger.info(f"[Feedback Loop] '{skipped['leader'].title}' held: posted {NETWORK_FAMILY_CAP}x "
-                        f"across the pages in {NETWORK_WINDOW_HOURS}h, free at {held[skipped['key']]:%H:%M} UTC.")
+            if skipped["key"] in held:
+                logger.info(f"[Feedback Loop] '{skipped['leader'].title}' held: posted {NETWORK_FAMILY_CAP}x "
+                            f"across the pages in {NETWORK_WINDOW_HOURS}h, free at {held[skipped['key']]:%H:%M} UTC.")
+            else:
+                logger.info(f"[Feedback Loop] '{skipped['leader'].title}' skipped: no fresh variant left and this "
+                            f"page posted it less than {REPEAT_MIN_HOURS}h ago "
+                            f"(may repeat from {repeats[skipped['key']]:%d %b %H:%M} UTC).")
+        if winner["key"] in held or winner["key"] in repeats:
+            logger.info(f"[Feedback Loop] Every winner is held or would repeat a recent title: "
+                        f"'{winner['leader'].title}' goes out anyway.")
         logger.info(
             f"[Feedback Loop] FOCUS mode winner #{winner['slot'] + 1} "
             f"'{winner['leader'].title}' -> {selected.title}"

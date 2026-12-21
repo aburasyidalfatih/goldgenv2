@@ -661,9 +661,10 @@
                                 </template>
                             </ol>
                             <span class="text-xs text-gold-400 mt-1 block"
-                                  x-text="analyticsSummary.learning.pending > 0
-                                      ? `Menunggu metrik ${analyticsSummary.learning.pending} topik (≥48 jam setelah tayang)`
-                                      : `Berikutnya #${analyticsSummary.learning.next_rank} · rata-rata reach topik + variasinya · jumlah postingan`"></span>
+                                  x-text="`Berikutnya #${analyticsSummary.learning.next_rank} · rata-rata reach topik + variasinya · jumlah postingan`
+                                      + (analyticsSummary.learning.pending > 0
+                                          ? ` · menunggu metrik ${analyticsSummary.learning.pending} topik (≥48 jam setelah tayang)`
+                                          : '')"></span>
                             <!-- Subjects proven on another Fanspage, tried here in 1 of every 4 slots -->
                             <template x-if="analyticsSummary.learning.trials?.length">
                                 <div class="mt-2">

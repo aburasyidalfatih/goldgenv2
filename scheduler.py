@@ -25,6 +25,8 @@ from core.feedback_loop import (
     mark_topic_used,
     learning_phase,
     focus_winners,
+    FOCUS_FALLBACK_SIZE,
+    FOCUS_ROTATION_SIZE,
 )
 from core.topic_evolution import evolve_topics
 from core.maintenance import remove_generated_image, cleanup_orphan_images
@@ -553,11 +555,12 @@ def stock_focus_variants(db) -> dict:
     """
     Keeps every winner in each page's focus rotation supplied with fresh variants.
 
-    For a page that has tested and measured every base topic, any of its top
-    winners with no unposted variant left gets new close variants grown from it,
-    so the rotation #1 -> #2 -> #3 always has "something like the winner" to post.
-    The first run after a page finishes its test phase is what grows its very
-    first variants. Returns {page_id: [titles created]}.
+    For a page in its focus phase with measured results, any of its top winners
+    (the rotation #1..#3 and the stand-ins #4..#6) with no unposted variant left
+    gets new close variants grown from it, so the rotation always has "something
+    like the winner" to post. Base topics still waiting for metrics (a fresh batch
+    of new ones) do not hold this back. The first run after a page finishes its
+    test phase is what grows its very first variants. Returns {page_id: [titles created]}.
     """
     if get_setting_val(db, "auto_topic_evolution", "true").lower() != "true":
         logger.info("[Scheduler] Topic evolution disabled. Skipping variant stocking.")
@@ -576,8 +579,11 @@ def stock_focus_variants(db) -> dict:
             logger.info(f"[Scheduler] '{page.name}' not ready for variants: {phase['phase']} phase, "
                         f"{phase['tested']}/{phase['total']} tested, {phase['pending']} awaiting metrics.")
             continue
-        winners = focus_winners(db, page.id)
-        leaders = [w["leader"].id for w in winners]
+        # The stand-ins #4..#6 too: the network cap sends them a share of the slots,
+        # and one without variants could only repeat its leader.
+        winners = focus_winners(db, page.id, limit=FOCUS_FALLBACK_SIZE)
+        # The prompt sees the top 3 as the page's winners, also when stocking a stand-in.
+        leaders = [w["leader"].id for w in winners[:FOCUS_ROTATION_SIZE]]
         for rank, winner in enumerate(winners, start=1):
             if winner["fresh_variants"]:
                 continue
