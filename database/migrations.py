@@ -73,6 +73,8 @@ ADDED_COLUMNS = [
     ("posts", "publish_retry_until", "DATETIME"),
     ("posts", "pick_reason", "VARCHAR(20)"),
     ("posts", "ai_fallback", "VARCHAR(40)"),
+    ("post_metrics", "earnings", "FLOAT"),
+    ("post_metrics", "earnings_checked_at", "DATETIME"),
 ]
 
 

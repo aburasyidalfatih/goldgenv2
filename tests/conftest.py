@@ -65,6 +65,23 @@ def _style_epoch_in_the_past(monkeypatch):
     monkeypatch.setattr(feedback_module, "STYLE_EPOCH", datetime(2000, 1, 1))
 
 
+@pytest.fixture(autouse=True)
+def fake_earnings(monkeypatch):
+    """
+    Content Monetization earnings stand-in, on for every test so no sync reaches the
+    Graph API. `values[fb_post_id]` is what a post earned (unknown posts: None, as if
+    unreadable); `quota` is the Page Insights quota share reported with each read.
+    """
+    state = {"values": {}, "quota": 0, "calls": []}
+
+    def fetch(fb_post_id, access_token):
+        state["calls"].append(fb_post_id)
+        return state["values"].get(fb_post_id), state["quota"]
+
+    monkeypatch.setattr(feedback_module, "fetch_post_earnings", fetch)
+    return state
+
+
 @pytest.fixture
 def tmp_dir():
     """
@@ -142,8 +159,9 @@ def _reset_state():
         for setting in session.query(AppSetting).all():
             if setting.key in ("gemini_api_key", "gemini_verified_fp", "openai_verified_fp"):
                 setting.value = ""
-        # A provider refusal recorded by one test must not change the next one's alerts.
-        session.query(AppSetting).filter(AppSetting.key.in_(("ai_outage", "ai_fallback_enabled"))).delete(
+        # A provider refusal recorded by one test must not change the next one's alerts,
+        # nor a scoring basis picked in one test the next one's winners.
+        session.query(AppSetting).filter(AppSetting.key.in_(("ai_outage", "ai_fallback_enabled", "scoring_basis"))).delete(
             synchronize_session=False)
         session.commit()
     finally:

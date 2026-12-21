@@ -552,6 +552,12 @@
                                     <i class="fa-solid fa-users"></i>
                                     <strong x-text="fmtCount(post.metrics?.reach)"></strong> orang dijangkau
                                 </span>
+                                <template x-if="post.metrics?.earnings != null">
+                                    <span title="Perkiraan penghasilan Monetisasi Konten (dibaca tiap malam selama seminggu pertama)">
+                                        <i class="fa-solid fa-dollar-sign"></i>
+                                        <strong x-text="fmtUsd(post.metrics.earnings)"></strong> penghasilan
+                                    </span>
+                                </template>
                                 <span class="fb-insights-time"
                                       x-text="(post.metrics?.last_checked_at ? `per ${formatDate(post.metrics.last_checked_at)}` : 'belum diambil')
                                               + (post.fb_removed_at ? ' · sudah dihapus dari Facebook' : '')"></span>
@@ -644,14 +650,16 @@
                     <!-- Focus phase: rotation over the top-3 reach winners -->
                     <template x-if="analyticsSummary.learning?.phase === 'focus'">
                         <div>
-                            <span class="text-xs font-semibold text-slate-400 uppercase tracking-wider">Rotasi Pemenang Reach</span>
+                            <span class="text-xs font-semibold text-slate-400 uppercase tracking-wider"
+                                  x-text="analyticsSummary.learning.basis === 'earnings' ? 'Rotasi Pemenang Penghasilan' : 'Rotasi Pemenang Reach'"></span>
                             <ol class="mt-1 space-y-1">
                                 <template x-for="w in analyticsSummary.learning.rotation" :key="w.rank">
                                     <li class="text-xs flex items-baseline gap-1.5 min-w-0"
                                         :class="w.rank === analyticsSummary.learning.next_rank ? 'text-white font-bold' : 'text-slate-300'">
                                         <span class="shrink-0" x-text="`#${w.rank}`"></span>
                                         <span class="truncate" x-text="w.title"></span>
-                                        <span class="shrink-0 text-slate-400 font-normal" x-text="`${w.avg_reach.toLocaleString('id-ID')} · ${w.posts}×`"></span>
+                                        <span class="shrink-0 text-slate-400 font-normal"
+                                              x-text="(w.avg_earnings != null ? `${fmtUsd(w.avg_earnings)}/post · ` : '') + `${w.avg_reach.toLocaleString('id-ID')} · ${w.posts}×`"></span>
                                         <template x-if="w.held_until">
                                             <span class="shrink-0 text-amber-300 font-normal"
                                                   title="Sudah tayang 2× di semua Fanspage dalam 24 jam terakhir; rotasi memakai pemenang lain dulu"
@@ -661,7 +669,7 @@
                                 </template>
                             </ol>
                             <span class="text-xs text-gold-400 mt-1 block"
-                                  x-text="`Berikutnya #${analyticsSummary.learning.next_rank} · rata-rata reach topik + variasinya · jumlah postingan`
+                                  x-text="`Berikutnya #${analyticsSummary.learning.next_rank} · ${analyticsSummary.learning.basis === 'earnings' ? 'penghasilan per postingan, ' : ''}rata-rata reach topik + variasinya · jumlah postingan`
                                       + (analyticsSummary.learning.pending > 0
                                           ? ` · menunggu metrik ${analyticsSummary.learning.pending} topik (≥48 jam setelah tayang)`
                                           : '')"></span>
@@ -689,6 +697,105 @@
                             <span class="text-xs text-gold-400">Berdasarkan reach rata-rata</span>
                         </div>
                     </template>
+                </div>
+            </div>
+
+            <!-- Content Monetization earnings: what reach alone does not show -->
+            <div x-show="earnings" x-cloak class="bg-darkcard border border-emerald-500/30 rounded-xl p-5 sm:p-6 shadow-lg">
+                <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-3 mb-4">
+                    <div class="min-w-0">
+                        <h3 class="text-base font-bold text-white flex items-center gap-2">
+                            <i class="fa-solid fa-sack-dollar text-emerald-400"></i> Penghasilan Monetisasi Konten
+                        </h3>
+                        <p class="text-xs text-slate-400 mt-1">
+                            Perkiraan Facebook per postingan, dibaca tiap malam selama seminggu pertama. RPM = penghasilan per 1.000 tayangan:
+                            reach besar dari negara ber-CPM rendah bisa menghasilkan sedikit.
+                        </p>
+                    </div>
+                    <template x-if="earnings?.readiness">
+                        <span class="text-xs rounded-lg px-2.5 py-1 border shrink-0"
+                              :class="earnings.basis === 'earnings' ? 'border-emerald-500/30 text-emerald-300 bg-emerald-500/10' : 'border-darkborder text-slate-300 bg-slate-900'"
+                              x-text="earnings.basis === 'earnings' ? 'Pemenang dinilai dari penghasilan' : 'Pemenang dinilai dari reach'"></span>
+                    </template>
+                </div>
+                <div class="grid grid-cols-2 gap-4 mb-4">
+                    <template x-for="w in [['d7', '7 hari terakhir'], ['d30', '30 hari terakhir']]" :key="w[0]">
+                        <div class="bg-slate-950/60 border border-darkborder rounded-lg p-3">
+                            <span class="text-xs text-slate-400" x-text="w[1]"></span>
+                            <p class="text-xl font-black text-emerald-400" x-text="fmtUsd(earnings?.totals?.[w[0]]?.earnings)"></p>
+                            <span class="text-xs text-slate-400"
+                                  x-text="`RPM ${fmtRpm(earnings?.totals?.[w[0]]?.rpm)} · ${earnings?.totals?.[w[0]]?.posts || 0} postingan terbaca`"></span>
+                        </div>
+                    </template>
+                </div>
+                <template x-if="earnings?.readiness">
+                    <p class="text-xs mb-4"
+                       :class="earnings.readiness.posts && !earnings.readiness.paying ? 'text-amber-300' : 'text-slate-400'"
+                       x-text="earnings.readiness.posts && !earnings.readiness.paying
+                           ? `Belum ada penghasilan dari ${earnings.readiness.posts} postingan yang terbaca. Cek status monetisasi Fanspage ini di Meta Business Suite; sementara itu pemenangnya tetap dinilai dari reach.`
+                           : (earnings.readiness.ready
+                               ? `Data cukup: ${earnings.readiness.paying} dari ${earnings.readiness.posts} postingan matang menghasilkan.`
+                                 + (earnings.chosen_basis === 'earnings' ? '' : ' Pilih Dasar Penilaian “Penghasilan” di Pengaturan untuk menilai pemenang dari uang.')
+                               : `Mengumpulkan data: ${earnings.readiness.posts}/${earnings.readiness.min_posts} postingan matang (≥72 jam) terbaca, ${earnings.readiness.paying} menghasilkan.`)"></p>
+                </template>
+                <div class="grid grid-cols-1 lg:grid-cols-3 gap-5">
+                    <template x-if="earnings?.shadow">
+                        <div class="min-w-0">
+                            <h4 class="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2">Pemenang: reach vs penghasilan</h4>
+                            <p class="text-xs text-slate-400 mb-1">Menurut reach</p>
+                            <ol class="space-y-1 mb-3">
+                                <template x-for="(w, i) in earnings.shadow.reach" :key="'r' + i">
+                                    <li class="text-xs text-slate-200 truncate" :title="w.title" x-text="`#${i + 1} ${w.title}`"></li>
+                                </template>
+                            </ol>
+                            <p class="text-xs text-slate-400 mb-1"
+                               title="Seperti reach, rata-rata ditarik ke median halaman: subjek dengan lebih banyak postingan lebih dipercaya, jadi urutannya bisa berbeda dari angka rata-ratanya">
+                                Menurut penghasilan per postingan (urutan ikut jumlah postingan)</p>
+                            <ol class="space-y-1">
+                                <template x-for="(w, i) in earnings.shadow.earnings" :key="'e' + i">
+                                    <li class="text-xs text-emerald-300 truncate" :title="w.title" x-text="`#${i + 1} ${w.title} · ${fmtUsd(w.avg_value)}`"></li>
+                                </template>
+                            </ol>
+                        </div>
+                    </template>
+                    <div class="min-w-0" x-show="earnings?.by_family?.length">
+                        <h4 class="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2">Per subjek</h4>
+                        <table class="w-full text-xs">
+                            <thead class="text-slate-400">
+                                <tr><th class="text-left font-medium pb-1">Subjek</th><th class="text-right font-medium pb-1">$/post</th>
+                                    <th class="text-right font-medium pb-1">RPM</th><th class="text-right font-medium pb-1">Reach</th></tr>
+                            </thead>
+                            <tbody>
+                                <template x-for="f in earnings?.by_family || []" :key="f.title">
+                                    <tr class="border-t border-darkborder">
+                                        <td class="py-1 pr-2 text-slate-200 truncate max-w-0 w-1/2" :title="`${f.title} (${f.posts} postingan)`" x-text="f.title"></td>
+                                        <td class="py-1 text-right text-emerald-300" x-text="fmtUsd(f.per_post)"></td>
+                                        <td class="py-1 text-right text-slate-300" x-text="fmtRpm(f.rpm)"></td>
+                                        <td class="py-1 text-right text-slate-400" x-text="f.avg_reach.toLocaleString('id-ID')"></td>
+                                    </tr>
+                                </template>
+                            </tbody>
+                        </table>
+                    </div>
+                    <div class="min-w-0" x-show="earnings?.by_hour?.length">
+                        <h4 class="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2">Per jam tayang (30 hari)</h4>
+                        <table class="w-full text-xs">
+                            <thead class="text-slate-400">
+                                <tr><th class="text-left font-medium pb-1">Jam</th><th class="text-right font-medium pb-1">Post</th>
+                                    <th class="text-right font-medium pb-1">$/post</th><th class="text-right font-medium pb-1">RPM</th></tr>
+                            </thead>
+                            <tbody>
+                                <template x-for="h in earnings?.by_hour || []" :key="h.hour">
+                                    <tr class="border-t border-darkborder">
+                                        <td class="py-1 text-slate-200" x-text="fmtHour(h.hour)"></td>
+                                        <td class="py-1 text-right text-slate-400" x-text="h.posts"></td>
+                                        <td class="py-1 text-right text-emerald-300" x-text="fmtUsd(h.per_post)"></td>
+                                        <td class="py-1 text-right text-slate-300" x-text="fmtRpm(h.rpm)"></td>
+                                    </tr>
+                                </template>
+                            </tbody>
+                        </table>
+                    </div>
                 </div>
             </div>
 
@@ -964,8 +1071,11 @@
                                     <td class="p-3 text-center font-mono" x-text="p.metrics?.reactions ?? '—'"></td>
                                     <td class="p-3 text-center font-mono" x-text="p.metrics?.comments ?? '—'"></td>
                                     <td class="p-3 text-center font-mono" x-text="p.metrics?.shares ?? '—'"></td>
-                                    <td class="p-3 text-center font-mono font-bold text-gold-400"
-                                        x-text="p.metrics ? p.metrics.reach.toLocaleString('id-ID') : '—'"></td>
+                                    <td class="p-3 text-center font-mono font-bold text-gold-400">
+                                        <span x-text="p.metrics ? p.metrics.reach.toLocaleString('id-ID') : '—'"></span>
+                                        <span x-show="p.metrics?.earnings != null" x-cloak class="block text-xs font-normal text-emerald-300"
+                                              title="Perkiraan penghasilan Monetisasi Konten" x-text="fmtUsd(p.metrics?.earnings)"></span>
+                                    </td>
                                     <td class="p-3 text-right whitespace-nowrap space-x-1.5">
                                         <button @click="openInStudio(p)" title="Buka di Studio" aria-label="Buka di Studio"
                                                 class="px-2 py-1 rounded bg-slate-800 text-slate-200 hover:bg-slate-700 border border-darkborder transition">
@@ -1942,6 +2052,18 @@
                                         <option value="2">2 topik</option>
                                         <option value="3">3 topik</option>
                                     </select>
+                                </div>
+                                <div class="sm:col-span-2">
+                                    <label for="scoring-basis" class="block text-xs font-medium text-slate-200 mb-1">Dasar Penilaian Pemenang</label>
+                                    <select id="scoring-basis" x-model="settings.scoring_basis" @change="settingsDirty = true"
+                                            class="w-full bg-slate-900 border border-darkborder rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-gold-500/60 text-slate-200">
+                                        <option value="reach">Reach (bawaan)</option>
+                                        <option value="earnings">Penghasilan, bila datanya cukup</option>
+                                    </select>
+                                    <p class="text-xs text-slate-400 mt-1">
+                                        Penghasilan hanya dipakai di Fanspage yang punya ≥30 postingan matang terbaca dan setidaknya separuhnya menghasilkan;
+                                        Fanspage lain tetap dinilai dari reach. Bandingkan kedua peringkat di kartu Penghasilan (tab Analitik) sebelum beralih.
+                                    </p>
                                 </div>
                             </div>
                         </div>

@@ -5,9 +5,10 @@ from datetime import datetime, timezone, timedelta
 from sqlalchemy import func, or_
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
-from database.models import ContentTopic, FacebookPage, Post, PostMetric, PageTopicWeight
-from core.fb_client import fetch_post_metrics, page_posts_readable, PostNotFound
+from database.models import AppSetting, ContentTopic, FacebookPage, Post, PostMetric, PageTopicWeight
+from core.fb_client import fetch_post_earnings, fetch_post_metrics, page_posts_readable, PostNotFound
 from core.taxonomy import SEED_TOPICS
+from config import SCHEDULER_TIMEZONE
 
 logger = logging.getLogger(__name__)
 
@@ -83,6 +84,29 @@ REPEAT_MIN_HOURS = 72
 # How far back the nightly metric refresh reaches. Older posts keep the numbers
 # already recorded; their reach barely moves after a month anyway.
 METRICS_REFRESH_DAYS = 30
+
+# Content Monetization earnings. Reach alone can mislead: the Fanspages' followers
+# are mostly in low-CPM countries (US 4-8%, December 2026), so a post can reach far
+# and earn little. In a December 2026 sample of 36 earning posts, earnings per
+# 1,000 views differed 70x between posts, and a 786k-view post earned less than a
+# 129k-view one. A post's earnings come in over its first ~3 days, so they are
+# re-read for EARNINGS_REFRESH_DAYS and judged only after EARNINGS_MATURE_HOURS.
+EARNINGS_REFRESH_DAYS = 7
+EARNINGS_MATURE_HOURS = 72
+# Older current-style posts never read get read a batch per nightly sync.
+EARNINGS_BACKFILL_PER_RUN = 150
+# Earnings reads stop for the night once this share (percent) of the Page Insights
+# quota is used, so the reach sync and the posting jobs are never throttled.
+EARNINGS_QUOTA_STOP = 60
+
+# Which number judges the winners: 'reach' (default) or 'earnings'. Earnings apply
+# only on a page with enough of them: EARNINGS_MIN_POSTS mature posts read, at
+# least EARNINGS_MIN_PAYING_SHARE of them earning anything. Any other page, e.g.
+# one outside the monetisation programme, keeps being judged on reach.
+SCORING_BASIS_KEY = "scoring_basis"
+SCORING_BASES = ("reach", "earnings")
+EARNINGS_MIN_POSTS = 30
+EARNINGS_MIN_PAYING_SHARE = 0.5
 
 # Editorial baseline from the seed taxonomy, keyed by topic_key.
 SEED_BASELINE = {t["topic_key"]: t.get("weight", 1.0) for t in SEED_TOPICS}
@@ -395,6 +419,49 @@ def update_all_post_metrics(
     db.commit()
     return updated
 
+def sync_post_earnings(db: Session, page: FacebookPage, backfill: bool = True,
+                       now: datetime | None = None) -> dict:
+    """
+    Reads the Content Monetization earnings of a page's measured current-style posts:
+    every post younger than EARNINGS_REFRESH_DAYS, then (with `backfill`) up to
+    EARNINGS_BACKFILL_PER_RUN older posts never read, oldest first. Stops once
+    EARNINGS_QUOTA_STOP percent of the Page Insights quota is used. A figure that
+    could not be read keeps the last one, and a never-read post is tried again on
+    the next sync.
+    """
+    summary = {"refreshed": 0, "backfilled": 0, "stopped": False}
+    if not page.page_id or not page.access_token:
+        return summary
+    now = now or datetime.now(timezone.utc).replace(tzinfo=None)
+    fresh_since = now - timedelta(days=EARNINGS_REFRESH_DAYS)
+    base = (db.query(Post, PostMetric)
+              .join(PostMetric, PostMetric.post_id == Post.id)
+              .filter(Post.page_id == page.id, Post.status == "published",
+                      Post.fb_post_id.isnot(None), Post.fb_removed_at.is_(None),
+                      Post.published_at.isnot(None), Post.published_at >= STYLE_EPOCH))
+    batches = [("refreshed", base.filter(Post.published_at >= fresh_since)
+                                 .order_by(Post.published_at.desc()).all())]
+    if backfill:
+        batches.append(("backfilled", base.filter(Post.published_at < fresh_since,
+                                                  PostMetric.earnings_checked_at.is_(None))
+                                          .order_by(Post.published_at).limit(EARNINGS_BACKFILL_PER_RUN).all()))
+    for label, rows in batches:
+        for post, metric in rows:
+            value, quota = fetch_post_earnings(post.fb_post_id, page.access_token)
+            if value is not None:
+                metric.earnings = value
+                metric.earnings_checked_at = now
+                summary[label] += 1
+            if quota >= EARNINGS_QUOTA_STOP:
+                summary["stopped"] = True
+                logger.warning(f"[Earnings] '{page.name}': Page Insights quota at {quota}%, "
+                               f"the remaining earnings wait for the next sync.")
+                db.commit()
+                return summary
+    db.commit()
+    return summary
+
+
 def mark_topic_used(db: Session, topic: ContentTopic, page_id: int | None = None) -> None:
     """Records that a topic was just produced, globally and for the page."""
     topic.posts_count = (topic.posts_count or 0) + 1
@@ -606,6 +673,157 @@ def _mature_reach(db: Session, page_id: int) -> tuple[dict, dict, float]:
     return per_topic, per_family, median
 
 
+def _mature_earnings_rows(db: Session, page_id: int) -> list:
+    """(topic_id, base_topic_id, earnings, views) of the page's current-style posts
+    whose earnings were read and are final (older than EARNINGS_MATURE_HOURS)."""
+    cutoff = (datetime.now(timezone.utc) - timedelta(hours=EARNINGS_MATURE_HOURS)).replace(tzinfo=None)
+    return (db.query(Post.topic_id, ContentTopic.base_topic_id, PostMetric.earnings, PostMetric.impressions)
+              .join(PostMetric, PostMetric.post_id == Post.id)
+              .join(ContentTopic, ContentTopic.id == Post.topic_id)
+              .filter(Post.page_id == page_id, Post.status == "published",
+                      Post.published_at.isnot(None), Post.published_at >= STYLE_EPOCH,
+                      Post.published_at <= cutoff,
+                      PostMetric.earnings_checked_at.isnot(None), PostMetric.earnings.isnot(None))
+              .all())
+
+
+def earnings_readiness(db: Session, page_id: int) -> dict:
+    """How many of the page's mature posts have their earnings read, how many earned
+    anything, and whether that is enough to judge the page on earnings."""
+    rows = _mature_earnings_rows(db, page_id)
+    paying = sum(1 for _, _, earnings, _ in rows if (earnings or 0) > 0)
+    ready = len(rows) >= EARNINGS_MIN_POSTS and paying >= EARNINGS_MIN_PAYING_SHARE * len(rows)
+    return {"posts": len(rows), "paying": paying, "ready": ready}
+
+
+def chosen_scoring_basis(db: Session) -> str:
+    """The basis picked in Settings ('reach' unless set to 'earnings')."""
+    row = db.query(AppSetting).filter(AppSetting.key == SCORING_BASIS_KEY).first()
+    value = (row.value if row else "") or "reach"
+    return value if value in SCORING_BASES else "reach"
+
+
+def scoring_basis(db: Session, page_id: int) -> str:
+    """'earnings' when chosen in Settings and the page has enough earnings to judge
+    by (earnings_readiness); 'reach' otherwise."""
+    if chosen_scoring_basis(db) == "earnings" and earnings_readiness(db, page_id)["ready"]:
+        return "earnings"
+    return "reach"
+
+
+def _mature_value(db: Session, page_id: int, basis: str) -> tuple[dict, dict, float]:
+    """
+    Like _mature_reach, in the number `basis` names: (posts, total) per topic and
+    per family, plus the page's median. With 'earnings' the median falls back to the
+    mean when half the posts earned nothing.
+    """
+    if basis != "earnings":
+        return _mature_reach(db, page_id)
+    rows = _mature_earnings_rows(db, page_id)
+    per_topic, per_family = {}, {}
+    for topic_id, base_id, earnings, _ in rows:
+        for stats, key in ((per_topic, topic_id), (per_family, base_id or topic_id)):
+            posts, total = stats.get(key, (0, 0.0))
+            stats[key] = (posts + 1, total + (earnings or 0.0))
+    values = [earnings or 0.0 for _, _, earnings, _ in rows]
+    prior = float(statistics.median(values)) if values else 0.0
+    if prior <= 0 and values:
+        prior = sum(values) / len(values)
+    return per_topic, per_family, prior
+
+
+def _local_tz():
+    try:
+        from zoneinfo import ZoneInfo
+        return ZoneInfo(SCHEDULER_TIMEZONE)
+    except Exception:
+        return timezone.utc
+
+
+def _rpm(earnings: float, views: int) -> float:
+    """Earnings per 1,000 views."""
+    return round(1000 * earnings / views, 4) if views else 0.0
+
+
+def earnings_overview(db: Session, page_id: int | None = None, now: datetime | None = None) -> dict:
+    """
+    Content Monetization earnings for the Analytics tab, for one page or all of them:
+    - `totals`: posts published in the last 7 and 30 days whose earnings were read
+      (earnings, views of those posts, earnings per 1,000 views);
+    - `by_hour`: the last 30 days' posts with final earnings, by local publish hour,
+      so each posting slot shows what it earns, not only what it reaches;
+    - `by_family`: current-style subjects by earnings per post (final earnings);
+    - per page: `readiness`, the basis chosen in Settings and the one in use, and
+      the top three winners ranked by reach and by earnings side by side.
+    """
+    now = now or datetime.now(timezone.utc).replace(tzinfo=None)
+    final_before = now - timedelta(hours=EARNINGS_MATURE_HOURS)
+    query = (db.query(Post.published_at, Post.topic_id, ContentTopic.base_topic_id,
+                      PostMetric.earnings, PostMetric.impressions, PostMetric.reach)
+               .join(PostMetric, PostMetric.post_id == Post.id)
+               .join(ContentTopic, ContentTopic.id == Post.topic_id)
+               .filter(Post.status == "published", Post.published_at.isnot(None),
+                       Post.published_at >= STYLE_EPOCH,
+                       PostMetric.earnings_checked_at.isnot(None), PostMetric.earnings.isnot(None)))
+    if page_id is not None:
+        query = query.filter(Post.page_id == page_id)
+    rows = [(_as_naive_utc(published), topic_id, base_id, earnings or 0.0, views or 0, reach or 0)
+            for published, topic_id, base_id, earnings, views, reach in query.all()]
+
+    totals = {}
+    for days in (7, 30):
+        since = now - timedelta(days=days)
+        picked = [r for r in rows if r[0] >= since]
+        earned = sum(r[3] for r in picked)
+        views = sum(r[4] for r in picked)
+        totals[f"d{days}"] = {"posts": len(picked), "earnings": round(earned, 2), "views": views,
+                              "rpm": _rpm(earned, views)}
+
+    tz = _local_tz()
+    hours = {}
+    for published, _, _, earned, views, _ in rows:
+        if published < now - timedelta(days=30) or published > final_before:
+            continue
+        hour = published.replace(tzinfo=timezone.utc).astimezone(tz).hour
+        entry = hours.setdefault(hour, [0, 0.0, 0])
+        entry[0] += 1
+        entry[1] += earned
+        entry[2] += views
+    by_hour = [{"hour": hour, "posts": n, "earnings": round(earned, 2), "per_post": round(earned / n, 3),
+                "rpm": _rpm(earned, views)} for hour, (n, earned, views) in sorted(hours.items())]
+
+    families = {}
+    for published, topic_id, base_id, earned, views, reach in rows:
+        if published > final_before:
+            continue
+        entry = families.setdefault(base_id or topic_id, [0, 0.0, 0, 0])
+        entry[0] += 1
+        entry[1] += earned
+        entry[2] += views
+        entry[3] += reach
+    titles = {t.id: t.title for t in db.query(ContentTopic).filter(ContentTopic.id.in_(list(families))).all()} if families else {}
+    by_family = sorted(
+        ({"title": titles.get(key, "?"), "posts": n, "per_post": round(earned / n, 3),
+          "rpm": _rpm(earned, views), "avg_reach": round(reach / n)}
+         for key, (n, earned, views, reach) in families.items() if n >= 2),
+        key=lambda f: f["per_post"], reverse=True)[:8]
+
+    result = {"page_id": page_id, "totals": totals, "by_hour": by_hour, "by_family": by_family,
+              "chosen_basis": chosen_scoring_basis(db)}
+    if page_id is not None:
+        readiness = earnings_readiness(db, page_id)
+        result["readiness"] = {**readiness, "min_posts": EARNINGS_MIN_POSTS}
+        result["basis"] = scoring_basis(db, page_id)
+        result["shadow"] = None
+        if readiness["posts"]:
+            result["shadow"] = {
+                basis: [{"title": w["leader"].title, "avg_value": round(w["avg_value"], 3 if basis == "earnings" else 0)}
+                        for w in focus_winners(db, page_id, basis=basis)]
+                for basis in SCORING_BASES
+            }
+    return result
+
+
 # Title examples shown to the model that writes new variants. Across the four
 # Fanspages (December 2026), what worked depended on the subject: decision and
 # myth titles reached 4-6x the page median in the detector and boulder families
@@ -622,27 +840,40 @@ def family_title_examples(db: Session, family_key: int) -> dict | None:
     The strongest and weakest AI-variant titles of one topic family on all pages,
     as {"best": [(title, ratio)], "worst": [...], "posts": n}, where ratio is the
     post's reach over its page's median (mature current-style posts of the last
-    EXAMPLE_WINDOW_DAYS; a title posted more than once gets its average). None
-    when the family has fewer than EXAMPLE_MIN_POSTS such posts.
+    EXAMPLE_WINDOW_DAYS; a title posted more than once gets its average). On a page
+    judged on earnings (scoring_basis) the post's earnings over the page's median
+    earnings count instead, once final. None when the family has fewer than
+    EXAMPLE_MIN_POSTS such posts.
     """
     since = max(STYLE_EPOCH, _naive_utc_cutoff(EXAMPLE_WINDOW_DAYS))
+    earnings_final = (datetime.now(timezone.utc) - timedelta(hours=EARNINGS_MATURE_HOURS)).replace(tzinfo=None)
     rows = (db.query(Post.page_id, Post.topic_id, ContentTopic.base_topic_id, ContentTopic.source,
-                     ContentTopic.title, PostMetric.reach)
+                     ContentTopic.title, PostMetric.reach, PostMetric.earnings,
+                     PostMetric.earnings_checked_at, Post.published_at)
               .join(PostMetric, PostMetric.post_id == Post.id)
               .join(ContentTopic, ContentTopic.id == Post.topic_id)
               .filter(Post.status == "published", Post.published_at.isnot(None),
                       Post.published_at >= since, Post.published_at <= _mature_cutoff())
               .all())
+    bases = {page_id: scoring_basis(db, page_id) for page_id in {row[0] for row in rows}}
+    valued = []
+    for page_id, topic_id, base_id, source, title, reach, earnings, checked, published in rows:
+        if bases[page_id] == "earnings":
+            if checked is None or earnings is None or _as_naive_utc(published) > earnings_final:
+                continue
+            valued.append((page_id, topic_id, base_id, source, title, earnings))
+        else:
+            valued.append((page_id, topic_id, base_id, source, title, reach or 0))
     by_page = {}
-    for page_id, _, _, _, _, reach in rows:
-        by_page.setdefault(page_id, []).append(reach or 0)
+    for page_id, _, _, _, _, value in valued:
+        by_page.setdefault(page_id, []).append(value)
     medians = {page_id: statistics.median(values) for page_id, values in by_page.items()}
 
     ratios = {}
-    for page_id, topic_id, base_id, source, title, reach in rows:
+    for page_id, topic_id, base_id, source, title, value in valued:
         if source != "ai" or (base_id or topic_id) != family_key or not medians[page_id]:
             continue
-        ratios.setdefault(title, []).append((reach or 0) / medians[page_id])
+        ratios.setdefault(title, []).append(value / medians[page_id])
     posts = sum(len(values) for values in ratios.values())
     if posts < EXAMPLE_MIN_POSTS:
         return None
@@ -658,13 +889,14 @@ def family_title_examples(db: Session, family_key: int) -> dict | None:
 
 
 def _damped_reach(stats: tuple, prior: float) -> float:
-    """Average reach pulled toward `prior` by REACH_PRIOR_POSTS; 0 when nothing is measured."""
+    """Average (reach or earnings) pulled toward `prior` by REACH_PRIOR_POSTS; 0 when nothing is measured."""
     posts, total = stats
     return (total + REACH_PRIOR_POSTS * prior) / (posts + REACH_PRIOR_POSTS) if posts else 0.0
 
 
 def focus_winners(db: Session, page_id: int, topics: list | None = None,
-                  weights: dict | None = None, limit: int = FOCUS_ROTATION_SIZE) -> list:
+                  weights: dict | None = None, limit: int = FOCUS_ROTATION_SIZE,
+                  basis: str | None = None) -> list:
     """
     The page's top `limit` (default FOCUS_ROTATION_SIZE) winner families, best first.
 
@@ -679,11 +911,21 @@ def focus_winners(db: Session, page_id: int, topics: list | None = None,
     variants) is the member with the best damped reach of its own. `fresh_variants`
     are the family's AI variants this page has never produced, oldest first: they
     are used before the leader itself is repeated.
+
+    `basis` ('reach' or 'earnings', default: scoring_basis for the page) names the
+    number that ranks; with 'earnings' each post counts its Content Monetization
+    earnings instead of its reach, damped the same way. `avg_reach` and `posts`
+    always describe reach; `avg_value` and `value_posts` the ranking number.
     """
     topics = topics if topics is not None else topics_for_page(db, page_id)
     weights = weights if weights is not None else page_topic_weights(db, page_id, topics)
     produced = _produced_topic_ids(db, page_id)
-    per_topic, per_family, prior = _mature_reach(db, page_id)
+    basis = basis or scoring_basis(db, page_id)
+    reach_topic, reach_family, reach_prior = _mature_reach(db, page_id)
+    if basis == "earnings":
+        per_topic, per_family, prior = _mature_value(db, page_id, basis)
+    else:
+        per_topic, per_family, prior = reach_topic, reach_family, reach_prior
 
     def strength(t):
         return (_damped_reach(per_topic.get(t.id, (0, 0)), prior), weights.get(t.id, 0), t.id in produced)
@@ -696,6 +938,7 @@ def focus_winners(db: Session, page_id: int, topics: list | None = None,
     for key, members in families.items():
         leader = max(members, key=strength)
         posts, total = per_family.get(key, (0, 0))
+        reach_posts, reach_total = reach_family.get(key, (0, 0))
         fresh = sorted(
             (t for t in members if t.source == "ai" and t.id not in produced),
             key=lambda t: (_as_naive_utc(t.created_at), t.id),
@@ -703,8 +946,11 @@ def focus_winners(db: Session, page_id: int, topics: list | None = None,
         ranked.append(((_damped_reach((posts, total), prior),) + strength(leader)[1:], {
             "key": key,
             "leader": leader,
-            "avg_reach": total / posts if posts else 0.0,   # plain family average, as shown
-            "posts": posts,
+            "avg_reach": reach_total / reach_posts if reach_posts else 0.0,   # plain family average, as shown
+            "posts": reach_posts,
+            "basis": basis,
+            "avg_value": total / posts if posts else 0.0,
+            "value_posts": posts,
             "weight": weights.get(leader.id, 0),
             "fresh_variants": fresh,
         }))
@@ -826,7 +1072,8 @@ def _current_style_usage(db: Session, page_id: int) -> tuple[dict, set]:
 def cross_page_trials(db: Session, page_id: int) -> list:
     """
     Families proven on another Fanspage (current style, at least TRIAL_MIN_POSTS
-    mature posts, damped reach at least TRIAL_MIN_RATIO x that page's median) that
+    mature posts, damped reach - or earnings, when that page is judged on earnings -
+    at least TRIAL_MIN_RATIO x that page's median) that
     this page has not yet posted TRIAL_POSTS times since STYLE_EPOCH, strongest
     first. Families already in this page's own focus rotation need no trial.
     """
@@ -839,7 +1086,7 @@ def cross_page_trials(db: Session, page_id: int) -> list:
 
     best = {}
     for (source_id,) in db.query(FacebookPage.id).filter(FacebookPage.id != page_id).all():
-        per_topic, per_family, median = _mature_reach(db, source_id)
+        per_topic, per_family, median = _mature_value(db, source_id, scoring_basis(db, source_id))
         if median <= 0:
             continue
         for key, stats in per_family.items():

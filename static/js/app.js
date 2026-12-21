@@ -310,7 +310,8 @@ function autoPosterApp() {
             ai_fallback_enabled: 'true',
             auto_topic_evolution: 'true',
             topic_window_days: '7',
-            max_new_topics_per_cycle: '2'
+            max_new_topics_per_cycle: '2',
+            scoring_basis: 'reach'
         },
         settingsDirty: false,
         schedule: { enabled: false, timezone: '', pages: [], next_run: null, next_evolution: null, ai_outage: [] },
@@ -350,6 +351,8 @@ function autoPosterApp() {
             total_engagement: 0,
             winning_topic: 'Menganalisis...'
         },
+        // Content Monetization earnings (Analytics tab), see /api/analytics/earnings
+        earnings: null,
 
         // Loading indicators
         isGenerating: false,
@@ -1095,6 +1098,8 @@ function autoPosterApp() {
                     this.settingsDirty = snapshot !== JSON.stringify(this.settings);
                     if (data.scheduler) this.schedule = data.scheduler;
                     if (!silent) this.showToast('Pengaturan berhasil disimpan.');
+                    // The scoring basis decides the winners the Analytics tab shows.
+                    this.fetchAnalytics();
                     return true;
                 }
                 this.showToast(data.message || 'Gagal menyimpan pengaturan.', 'error');
@@ -1410,12 +1415,22 @@ function autoPosterApp() {
 
         async fetchAnalytics() {
             try {
-                const data = await this.scopedData('analytics', `/api/analytics/summary${this.pageQuery()}`);
+                const [data, earnings] = await Promise.all([
+                    this.scopedData('analytics', `/api/analytics/summary${this.pageQuery()}`),
+                    this.scopedData('earnings', `/api/analytics/earnings${this.pageQuery()}`),
+                ]);
                 if (data) this.analyticsSummary = data;
+                if (earnings) this.earnings = earnings;
             } catch (err) {
                 console.error('Error loading analytics:', err);
             }
         },
+        fmtUsd(v) {
+            const n = Number(v) || 0;
+            return '$' + n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: n && n < 0.1 ? 3 : 2 });
+        },
+        fmtRpm(v) { return '$' + (Number(v) || 0).toLocaleString('en-US', { minimumFractionDigits: 3, maximumFractionDigits: 3 }); },
+        fmtHour(h) { return String(h).padStart(2, '0') + ':00'; },
 
         // ---------- live Facebook numbers ----------
         fmtCount(n) { return (Number(n) || 0).toLocaleString('id-ID'); },

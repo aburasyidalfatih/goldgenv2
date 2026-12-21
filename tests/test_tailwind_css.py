@@ -3,6 +3,7 @@ static/css/tailwind.css is prebuilt from the classes in templates/ and app.js.
 A class added without rebuilding would silently render unstyled, so the
 committed file must equal a fresh build.
 """
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -10,7 +11,8 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
-CLI = ROOT / "node_modules" / ".bin" / "tailwindcss"
+# On Windows npm installs a .cmd shim next to the shell script, and only the shim runs.
+CLI = ROOT / "node_modules" / ".bin" / ("tailwindcss.cmd" if os.name == "nt" else "tailwindcss")
 CSS = ROOT / "static" / "css" / "tailwind.css"
 
 

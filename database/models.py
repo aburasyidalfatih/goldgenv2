@@ -226,6 +226,11 @@ class PostMetric(Base):
     reach = Column(Integer, default=0)
     impressions = Column(Integer, default=0)
     calculated_score = Column(Float, default=0.0)
+    # Estimated Content Monetization earnings so far, in US dollars (None = never
+    # read). They come in over a post's first ~3 days, so they are re-read for a
+    # week; earnings_checked_at says when they were last read successfully.
+    earnings = Column(Float, nullable=True)
+    earnings_checked_at = Column(DateTime, nullable=True)
     
     last_checked_at = Column(DateTime, default=utc_now, onupdate=utc_now)
 

@@ -20,6 +20,7 @@ from database.models import AppSetting, Post, FacebookPage
 from core.feedback_loop import (
     pick_next_topic,
     update_all_post_metrics,
+    sync_post_earnings,
     optimize_all_pages,
     optimize_topic_weights,
     mark_topic_used,
@@ -378,8 +379,8 @@ def publish_retry_job():
 
 def metrics_sync_job():
     """
-    Daily: refreshes metrics for every page using its own token, then re-runs the
-    learning cycle per page.
+    Daily: refreshes metrics and Content Monetization earnings for every page using
+    its own token, then re-runs the learning cycle per page.
     """
     db = SessionLocal()
     try:
@@ -406,6 +407,14 @@ def metrics_sync_job():
             db.commit()
             logger.info(f"[Scheduler] Syncing metrics for '{page.name}'...")
             update_all_post_metrics(db, page.page_id, page.access_token, page.id)
+            try:
+                earned = sync_post_earnings(db, page)
+                logger.info(f"[Scheduler] '{page.name}' earnings: {earned['refreshed']} recent, "
+                            f"{earned['backfilled']} older post(s) read"
+                            + (" (stopped at the quota limit)" if earned["stopped"] else ""))
+            except Exception as e:
+                db.rollback()
+                logger.error(f"[Scheduler] Earnings sync failed for '{page.name}': {e}")
 
         window_days = _int_setting(db, "topic_window_days", 7, 1, 90)
         res = optimize_all_pages(db, window_days)

@@ -52,6 +52,7 @@ from core.fb_client import publish_photo_to_page, fetch_post_metrics, MetricsUna
 from core.feedback_loop import (
     pick_next_topic,
     update_all_post_metrics,
+    sync_post_earnings,
     optimize_topic_weights,
     optimize_all_pages,
     window_performance,
@@ -66,6 +67,10 @@ from core.feedback_loop import (
     TRIAL_POSTS,
     network_family_load,
     held_until,
+    earnings_overview,
+    scoring_basis,
+    SCORING_BASES,
+    SCORING_BASIS_KEY,
 )
 from core.topic_evolution import evolve_topics, retire_topic, reactivate_topic
 from core import comment_reply
@@ -455,6 +460,8 @@ def save_settings(payload: Dict[str, Any], db: Session = Depends(get_db)):
     for role_key in ("text_provider", "image_provider"):
         if role_key in payload and str(payload[role_key]) not in PROVIDER_LABELS:
             raise HTTPException(status_code=422, detail=f"Penyedia AI '{payload[role_key]}' tidak dikenal.")
+    if SCORING_BASIS_KEY in payload and str(payload[SCORING_BASIS_KEY]) not in SCORING_BASES:
+        raise HTTPException(status_code=422, detail=f"Dasar penilaian '{payload[SCORING_BASIS_KEY]}' tidak dikenal.")
     try:
         for k, v in payload.items():
             if k in READ_ONLY_SETTING_KEYS:
@@ -748,6 +755,12 @@ def analytics_window(days: Optional[int] = None, page: Optional[int] = None, db:
     window_days = days or get_int_setting(db, "topic_window_days", 7, 1, 90)
     return window_performance(db, window_days, page)
 
+@app.get("/api/analytics/earnings")
+def analytics_earnings(page: Optional[int] = None, db: Session = Depends(get_db)):
+    """Content Monetization earnings: totals, per posting hour, per subject, and the
+    winners ranked by reach and by earnings side by side (see earnings_overview)."""
+    return earnings_overview(db, page)
+
 @app.post("/api/topics/evolve")
 def evolve_topics_endpoint(page: Optional[int] = None, db: Session = Depends(get_db)):
     """
@@ -825,6 +838,7 @@ def analytics_summary(page: Optional[int] = None, db: Session = Depends(get_db))
         if phase["phase"] == "focus":
             page_row = get_page(db, page)
             winners = focus_winners(db, page)
+            learning["basis"] = winners[0]["basis"] if winners else scoring_basis(db, page)
             restarted = page_row and page_row.focus_leader_key != (winners[0]["key"] if winners else None)
             learning["next_rank"] = 1 if restarted or not winners else (page_row.focus_cursor or 0) % len(winners) + 1
             load = network_family_load(db)
@@ -834,6 +848,8 @@ def analytics_summary(page: Optional[int] = None, db: Session = Depends(get_db))
                     "title": w["leader"].title,
                     "avg_reach": round(w["avg_reach"]),
                     "posts": w["posts"],
+                    # earnings per post, when the page is judged on earnings
+                    "avg_earnings": round(w["avg_value"], 2) if w["basis"] == "earnings" else None,
                     "fresh_variants": len(w["fresh_variants"]),
                     # posted the network cap's number of times on all pages in 24h
                     "held_until": iso_utc(held_until(load, w["key"])),
@@ -874,6 +890,12 @@ def sync_metrics_endpoint(page: Optional[int] = None, db: Session = Depends(get_
     updated, per_page = [], []
     for row in targets:
         page_updates = update_all_post_metrics(db, row.page_id, row.access_token, row.id)
+        # Only the last week's posts: reading older ones is left to the nightly sync.
+        try:
+            sync_post_earnings(db, row, backfill=False)
+        except Exception as e:
+            db.rollback()
+            logger.error(f"Earnings sync failed for '{row.name}': {e}")
         updated.extend(page_updates)
         per_page.append({"page": row.name, "updated": len(page_updates)})
 
@@ -1365,6 +1387,7 @@ def serialize_post(p: Post, page_names: dict, full: bool = False, with_caption: 
             "shares": m.shares if m else 0,
             "reach": m.reach if m else 0,
             "impressions": m.impressions if m else 0,
+            "earnings": m.earnings if m else None,
             "last_checked_at": iso_utc(m.last_checked_at) if m else None,
         } if m else None
     }

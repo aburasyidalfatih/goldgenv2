@@ -1,4 +1,5 @@
 import os
+import json
 import time
 import requests
 import logging
@@ -274,6 +275,71 @@ def fetch_post_metrics(page_id: str, access_token: str, fb_post_id: str) -> dict
     # No synthetic reach: if Insights is unreachable (missing read_insights
     # permission), reach stays unknown rather than reporting a fabricated number.
     return metrics
+
+
+# Content Monetization earnings of one post. monetization_approximate_earnings is a
+# plain dollar figure; content_monetization_earnings reports a "microAmount" that is
+# in units of 1e-8 dollars (December 2026), easy to misread a hundredfold.
+EARNINGS_METRIC = "monetization_approximate_earnings"
+# Graph API throttling codes: app, user, page, custom and Page Insights (BUC) limits.
+RATE_LIMIT_CODES = {4, 17, 32, 613, 80001}
+
+
+def insights_quota_used(response) -> int:
+    """
+    The highest share (percent) of the Page Insights quota already used, from Meta's
+    x-business-use-case-usage header; 0 when the header is missing or unreadable.
+    """
+    raw = (getattr(response, "headers", None) or {}).get("x-business-use-case-usage")
+    if not raw:
+        return 0
+    try:
+        usage = json.loads(raw)
+    except (TypeError, ValueError):
+        return 0
+    peaks = [
+        max(int(entry.get(key) or 0) for key in ("call_count", "total_cputime", "total_time"))
+        for entries in (usage.values() if isinstance(usage, dict) else [])
+        if isinstance(entries, list)
+        for entry in entries if isinstance(entry, dict)
+    ]
+    return max(peaks, default=0)
+
+
+def fetch_post_earnings(fb_post_id: str, access_token: str) -> tuple[float | None, int]:
+    """
+    A post's estimated Content Monetization earnings so far, in US dollars, and the
+    share of the Page Insights quota used (percent; 100 when Meta is throttling).
+
+    Its own request: asked together with the views metrics, Meta answers
+    "An unexpected error has occurred". A post of a page outside the programme comes
+    back as 0. None when the figure could not be read this time.
+    """
+    try:
+        r = requests.get(f"{BASE_GRAPH_URL}/{fb_post_id}/insights",
+                         params={"metric": EARNINGS_METRIC, "access_token": access_token},
+                         timeout=10)
+        data = r.json()
+    except Exception as e:
+        logger.warning(f"Error fetching earnings of {fb_post_id}: {redact_secrets(e)}")
+        return None, 0
+    quota = insights_quota_used(r)
+    if "error" in data:
+        err = data["error"] or {}
+        message = str(err.get("message") or "")
+        if err.get("code") in RATE_LIMIT_CODES or "rate limit" in message.lower():
+            return None, 100
+        logger.warning(f"Earnings unavailable for {fb_post_id}: {redact_secrets(message)}")
+        return None, quota
+    for item in data.get("data", []):
+        if item.get("period") not in (None, "lifetime"):
+            continue
+        value = (item.get("values") or [{}])[0].get("value")
+        try:
+            return round(float(value or 0), 4), quota
+        except (TypeError, ValueError):
+            return None, quota
+    return 0.0, quota
 
 
 def page_posts_readable(page_id: str, access_token: str) -> bool:
